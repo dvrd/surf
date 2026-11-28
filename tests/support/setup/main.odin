@@ -42,7 +42,7 @@ main :: proc() {
 
 	assert(nbio.acquire_thread_event_loop() == nil)
 	defer nbio.release_thread_event_loop()
-	_ = nbio.timeout(0, callback)
+	nbio.timeout(0, callback)
 	before := count_fds()
 	tracker: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&tracker, context.allocator)

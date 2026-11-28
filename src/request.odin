@@ -403,7 +403,7 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 
 	if s.config.alt_svc != nil && slot.parsed.secure {
 		if value, found := header_find(head.headers, "Alt-Svc"); found {
-			_ = alt_svc_note(
+			alt_svc_note(
 				s.config.alt_svc,
 				slot.parsed.host,
 				value,

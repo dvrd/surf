@@ -185,8 +185,8 @@ server_serve :: proc(connection: ^Server_Connection) {
 	free(connection)
 	defer sync.atomic_sub(&s.connections, 1)
 
-	_ = net.set_option(socket, .Receive_Timeout, 50 * time.Millisecond)
-	_ = net.set_option(socket, .TCP_Nodelay, true)
+	net.set_option(socket, .Receive_Timeout, 50 * time.Millisecond)
+	net.set_option(socket, .TCP_Nodelay, true)
 	pending := make([dynamic]u8, 0, 64 * 1024)
 	defer delete(pending)
 	scratch: [16 * 1024]u8
@@ -250,7 +250,7 @@ server_serve :: proc(connection: ^Server_Connection) {
 		case .Close:
 			closed = true
 		case .Reset:
-			_ = net.set_option(socket, .Linger, time.Duration(0))
+			net.set_option(socket, .Linger, time.Duration(0))
 			closed = true
 		case .Silent:
 			for server_fill(s, socket, &pending, scratch[:]) {

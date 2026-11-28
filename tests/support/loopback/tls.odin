@@ -230,7 +230,7 @@ ed25519_seed :: proc(der: []u8) -> (seed: [32]u8, ok: bool) {
 }
 
 set_recv_timeout :: proc(fd: net.TCP_Socket, timeout: time.Duration) {
-	_ = net.set_option(fd, .Receive_Timeout, timeout)
+	net.set_option(fd, .Receive_Timeout, timeout)
 }
 
 read_full :: proc(fd: net.TCP_Socket, dst: []u8) -> Read_Status {

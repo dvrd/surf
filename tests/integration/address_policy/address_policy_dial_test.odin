@@ -177,7 +177,7 @@ dial_dns_loop :: proc(dns: ^Dial_DNS) {
 
 		sync.unlock(&dns.mu)
 		reply, reply_n := dial_dns_reply(query[:question_end], qtype, v4[:v4n], v6[:v6n])
-		_, _ = net.send_udp(dns.socket, reply[:reply_n], from)
+		net.send_udp(dns.socket, reply[:reply_n], from)
 	}
 }
 
@@ -249,7 +249,7 @@ dial_tcp_loop :: proc(peer: ^Dial_TCP) {
 		peer.accepts += 1
 		sync.unlock(&peer.mu)
 		buffer: [256]u8
-		_, _ = net.recv_tcp(client, buffer[:])
+		net.recv_tcp(client, buffer[:])
 		net.close(client)
 	}
 }
@@ -504,7 +504,7 @@ http3_dials_the_endpoint_the_policy_checked :: proc(t: ^testing.T) {
 	}
 
 	drain: [1500]u8
-	_, _, _ = net.recv_udp(capture, drain[:])
+	net.recv_udp(capture, drain[:])
 	witness: Dial_Witness
 	witness.allow = true
 	servers := [1]net.Endpoint{dns_endpoint}

@@ -19,7 +19,7 @@ emit_mu: sync.Mutex
 
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	mode := mode_arg()
 	if !loopback.load_identity() {
 		fail("identity")
@@ -42,8 +42,8 @@ main :: proc() {
 		if accept_error != nil {
 			continue
 		}
-		_ = net.set_option(fd, .TCP_Nodelay, true)
-		_ = net.set_option(fd, .Send_Timeout, 30 * time.Second)
+		net.set_option(fd, .TCP_Nodelay, true)
+		net.set_option(fd, .Send_Timeout, 30 * time.Second)
 		loopback.set_recv_timeout(fd, 10 * time.Second)
 		job := new(Job)
 		job.fd = fd
@@ -115,10 +115,10 @@ fail :: proc(reason: string) {
 
 emit :: proc(text: string) {
 	sync.lock(&emit_mu)
-	_, _ = os.write(os.stdout, transmute([]u8)text)
+	os.write(os.stdout, transmute([]u8)text)
 	newline := [1]u8{'\n'}
-	_, _ = os.write(os.stdout, newline[:])
-	_ = os.flush(os.stdout)
+	os.write(os.stdout, newline[:])
+	os.flush(os.stdout)
 	sync.unlock(&emit_mu)
 }
 

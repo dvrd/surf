@@ -113,7 +113,7 @@ start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 	}
 
 	if async.spawn(&s.r, &s.task).kind != .None {
-		_ = async.credential_store_destroy(s.store)
+		async.credential_store_destroy(s.store)
 		stop_runtime(s)
 		return false
 	}
@@ -128,15 +128,15 @@ start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 
 stop :: proc(s: ^Site) {
 	async.server_shutdown(&s.server, async.deadline_after(&s.r, time.Second))
-	_ = sync.sema_wait_with_timeout(&s.done, 5 * time.Second)
+	sync.sema_wait_with_timeout(&s.done, 5 * time.Second)
 	stop_runtime(s)
-	_ = async.credential_store_destroy(s.store)
+	async.credential_store_destroy(s.store)
 }
 
 stop_runtime :: proc(s: ^Site) {
 	async.shutdown(&s.r)
-	_ = async.join(&s.r)
-	_ = async.destroy(&s.r)
+	async.join(&s.r)
+	async.destroy(&s.r)
 }
 
 requests :: proc(s: ^Site, protocol: async.Protocol) -> int {

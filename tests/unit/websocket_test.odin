@@ -311,8 +311,15 @@ websocket_tls_loopback_by_address_and_by_name :: proc(t: ^testing.T) {
 		_, wait_error := os.process_wait(process, 0)
 
 		if wait_error != nil {
-			_ = os.process_kill(process)
-			_, _ = os.process_wait(process)
+			kill_error := os.process_kill(process)
+			_, collect_error := os.process_wait(process)
+			testing.expectf(
+				t,
+				collect_error == nil,
+				"peer was not collected: kill %v, wait %v",
+				kill_error,
+				collect_error,
+			)
 		}
 	}
 
@@ -540,10 +547,10 @@ ws_until :: proc(
 ws_test_stop :: proc(h: ^Ws_Test) {
 	if h.client_up {
 		if intrinsics.atomic_load_explicit(&h.ready, .Acquire) != 0 {
-			_ = client_websocket_release(&h.client, h.handle)
+			client_websocket_release(&h.client, h.handle)
 		}
 
-		_ = client_destroy(&h.client)
+		client_destroy(&h.client)
 		h.client_up = false
 	}
 
@@ -765,7 +772,7 @@ ws_on_open :: proc(op: ^WebSocket_Op) {
 		h.src_n = copy(h.src[:], h.write_text)
 		h.write_a.callback = ws_on_write
 		h.write_a.user_data = h
-		_ = client_websocket_write(&h.client, handle, &h.write_a, .Text, h.src[:h.src_n])
+		client_websocket_write(&h.client, handle, &h.write_a, .Text, h.src[:h.src_n])
 		ws_submit_read(h)
 	case .Queue:
 		ws_queue_probe(h)
@@ -778,7 +785,7 @@ ws_on_open :: proc(op: ^WebSocket_Op) {
 ws_submit_read :: proc(h: ^Ws_Test) {
 	h.read.callback = ws_on_read
 	h.read.user_data = h
-	_ = client_websocket_read(&h.client, ws_handle(h), &h.read, h.dst[:])
+	client_websocket_read(&h.client, ws_handle(h), &h.read, h.dst[:])
 }
 
 // Runs on the client's task, so nothing queued here is handed to the session
@@ -912,9 +919,9 @@ ws_peer_serve :: proc(peer: ^Ws_Peer) {
 
 	defer net.close(sock)
 	intrinsics.atomic_store_explicit(&peer.accepted, 1, .Release)
-	_ = net.set_option(sock, .TCP_Nodelay, true)
-	_ = net.set_option(sock, .Receive_Timeout, 4 * time.Second)
-	_ = net.set_option(sock, .Send_Timeout, 4 * time.Second)
+	net.set_option(sock, .TCP_Nodelay, true)
+	net.set_option(sock, .Receive_Timeout, 4 * time.Second)
+	net.set_option(sock, .Send_Timeout, 4 * time.Second)
 
 	if peer.mode == .Slow || peer.mode == .Cancel {
 		ws_peer_hold(sock)
@@ -1373,7 +1380,7 @@ ws_dns_start :: proc(
 	}
 
 	dns.socket = socket
-	_ = net.set_option(socket, .Receive_Timeout, 50 * time.Millisecond)
+	net.set_option(socket, .Receive_Timeout, 50 * time.Millisecond)
 	bound, bound_error := net.bound_endpoint(socket)
 	testing.expect(t, bound_error == nil)
 	if bound_error != nil {
@@ -1411,7 +1418,7 @@ ws_dns_serve :: proc(dns: ^Ws_Dns) {
 		if !dns.answer {
 			buf[2] |= 0x80
 			buf[3] = 0x83
-			_, _ = net.send_udp(dns.socket, buf[:n], from)
+			net.send_udp(dns.socket, buf[:n], from)
 			continue
 		}
 
@@ -1437,7 +1444,7 @@ ws_dns_serve :: proc(dns: ^Ws_Dns) {
 			at += copy(buf[at:], record[:])
 		}
 
-		_, _ = net.send_udp(dns.socket, buf[:at], from)
+		net.send_udp(dns.socket, buf[:at], from)
 	}
 }
 
@@ -1507,8 +1514,8 @@ ws_policy_accepts :: proc(harness: ^Ws_Policy_Harness) -> int {
 
 ws_policy_finish :: proc(harness: ^Ws_Policy_Harness, worker: ^thread.Thread) {
 	if harness.client_up {
-		_ = client_websocket_release(&harness.client, harness.handle)
-		_ = client_destroy(&harness.client)
+		client_websocket_release(&harness.client, harness.handle)
+		client_destroy(&harness.client)
 	}
 
 	net.close(harness.listener)
@@ -1772,7 +1779,7 @@ ws_owa_on_open :: proc(op: ^WebSocket_Op) {
 	conn := cast(^Ws_Owa_Conn)op.user_data
 	conn.open_error = op.error
 	intrinsics.atomic_store_explicit(&conn.upgraded, 1, .Release)
-	_ = async.signal_wake(conn.owner.wake)
+	async.signal_wake(conn.owner.wake)
 }
 
 ws_owa_on_read :: proc(op: ^WebSocket_Op) {
@@ -1793,7 +1800,7 @@ ws_owa_on_read :: proc(op: ^WebSocket_Op) {
 	}
 
 	intrinsics.atomic_store_explicit(&conn.reading, 0, .Release)
-	_ = async.signal_wake(conn.owner.wake)
+	async.signal_wake(conn.owner.wake)
 }
 
 ws_owa_on_close :: proc(op: ^WebSocket_Op) {
@@ -1886,7 +1893,7 @@ ws_owa_connect :: proc(
 
 	conn.handle = handle
 	intrinsics.atomic_store_explicit(&conn.ready, 1, .Release)
-	_ = async.signal_wake(owa.wake)
+	async.signal_wake(owa.wake)
 
 	return true
 }
@@ -1908,7 +1915,7 @@ ws_owa_stop :: proc(owa: ^Ws_Owa) {
 
 	if owa.signal_up {
 		intrinsics.atomic_store_explicit(&owa.stop, 1, .Release)
-		_ = async.signal_wake(owa.wake)
+		async.signal_wake(owa.wake)
 		start := time.tick_now()
 		for intrinsics.atomic_load_explicit(&owa.task_done, .Acquire) == 0 &&
 		    time.tick_since(start) < 2 * time.Second {
@@ -1923,22 +1930,22 @@ ws_owa_stop :: proc(owa: ^Ws_Owa) {
 	if owa.client_up {
 		for &conn in owa.conns[:owa.count] {
 			if intrinsics.atomic_load_explicit(&conn.ready, .Acquire) != 0 {
-				_ = client_websocket_release(&owa.client, conn.handle)
+				client_websocket_release(&owa.client, conn.handle)
 			}
 		}
 
-		_ = client_close(&owa.client)
+		client_close(&owa.client)
 		start := time.tick_now()
 		for !client_quiescent(&owa.client) && time.tick_since(start) < 5 * time.Second {
 			time.sleep(time.Millisecond)
 		}
 
-		_ = client_destroy(&owa.client)
+		client_destroy(&owa.client)
 		owa.client_up = false
 	}
 
 	if owa.rt_up {
-		_ = async.destroy(&owa.rt)
+		async.destroy(&owa.rt)
 		owa.rt_up = false
 	}
 
@@ -1984,7 +1991,7 @@ websocket_read_survives_unrelated_wakes :: proc(t: ^testing.T) {
 
 	for _ in 0 ..< 5 {
 		before := intrinsics.atomic_load(&owa.resumes)
-		_ = async.signal_wake(owa.wake)
+		async.signal_wake(owa.wake)
 		if !ws_until(t, &owa.resumes, before + 1, 2 * time.Second, "a wake") {
 			return
 		}

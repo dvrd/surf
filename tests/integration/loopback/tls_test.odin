@@ -282,7 +282,7 @@ loopback_tls_negotiates_the_protocol_of_each_mode :: proc(t: ^testing.T) {
 		)
 
 		if error == nil {
-			_ = tls.conn_close(&client)
+			tls.conn_close(&client)
 		}
 
 		peer_stop(peer)
@@ -321,7 +321,7 @@ loopback_tls_refuses_an_offer_without_the_mode_protocol :: proc(t: ^testing.T) {
 	error := client_dial(&client, peer, roots, {"http/1.1"})
 
 	if error == nil {
-		_ = tls.conn_close(&client)
+		tls.conn_close(&client)
 	}
 
 	peer_stop(peer)
@@ -357,7 +357,7 @@ loopback_tls_certificate_is_verified_against_the_root :: proc(t: ^testing.T) {
 	error := client_dial(&client, peer, wrong, {"http/1.1"})
 
 	if error == nil {
-		_ = tls.conn_close(&client)
+		tls.conn_close(&client)
 	}
 
 	peer_stop(peer)
@@ -400,7 +400,7 @@ loopback_tls_application_data_crosses_records :: proc(t: ^testing.T) {
 
 	written, write_error := tls.write(&client, sent)
 	read_error := client_read(&client, echoed)
-	_ = tls.conn_close(&client)
+	tls.conn_close(&client)
 	peer_stop(peer)
 	testing.expectf(t, write_error == nil, "write: %v", write_error)
 	testing.expect_value(t, written, ECHO_BYTES)
@@ -438,7 +438,7 @@ loopback_tls_key_update_rotates_both_directions :: proc(t: ^testing.T) {
 	rotated: [len("rotated")]u8
 	read_error := client_read(&client, rotated[:])
 	_, write_error := tls.write(&client, transmute([]u8)string("ack"))
-	_ = tls.conn_close(&client)
+	tls.conn_close(&client)
 	peer_stop(peer)
 	testing.expectf(t, read_error == nil, "read: %v", read_error)
 	testing.expect_value(t, string(rotated[:]), "rotated")
@@ -476,7 +476,7 @@ loopback_tls_close_notify_ends_the_stream :: proc(t: ^testing.T) {
 	read_error := client_read(&client, bye[:])
 	extra: [16]u8
 	_, end_error := tls.read(&client, extra[:])
-	_ = tls.conn_close(&client)
+	tls.conn_close(&client)
 	peer_stop(peer)
 	testing.expectf(t, read_error == nil, "read: %v", read_error)
 	testing.expect_value(t, string(bye[:]), "bye")
@@ -540,7 +540,7 @@ loopback_tls_minted_p256_identity_verifies :: proc(t: ^testing.T) {
 	error := client_dial(&client, peer, roots, {"h2"})
 
 	if error == nil {
-		_ = tls.conn_close(&client)
+		tls.conn_close(&client)
 	}
 
 	peer_stop(peer)

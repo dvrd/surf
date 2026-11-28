@@ -1,5 +1,6 @@
 package support
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
@@ -62,10 +63,25 @@ spawn :: proc(command: []string, env: []string = nil) -> (child: Child, ok: bool
 	return child, true
 }
 
+// Kills a child process and collects it. One that could not be collected is
+// reported, because it is left running or as a zombie.
+kill :: proc(process: os.Process) {
+	kill_error := os.process_kill(process)
+	_, wait_error := os.process_wait(process, 2 * time.Second)
+
+	if wait_error != nil {
+		fmt.eprintf(
+			"process %d was not collected: kill %v, wait %v\n",
+			process.pid,
+			kill_error,
+			wait_error,
+		)
+	}
+}
+
 stop :: proc(child: ^Child) {
 	if child.live {
-		_ = os.process_kill(child.process)
-		_, _ = os.process_wait(child.process, 2 * time.Second)
+		kill(child.process)
 		child.live = false
 	}
 	close_file(&child.out_r)
@@ -219,7 +235,7 @@ close_file :: proc(file: ^^os.File) {
 	if file^ == nil {
 		return
 	}
-	_ = os.close(file^)
+	os.close(file^)
 	file^ = nil
 }
 

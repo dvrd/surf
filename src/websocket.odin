@@ -707,14 +707,14 @@ websockets_cancel :: proc(s: ^Client_State) -> bool {
 			websocket_end(s, &slot, {error = {kind = .Cancelled}})
 		case .Upgrading:
 			websocket_dial_abort(s, &slot, {error = {kind = .Cancelled}})
-			_ = websocket_drain(&slot)
+			websocket_drain(&slot)
 		case .Open:
 			if async.ws_session_cancel(&slot.ws) == .Done {
 				websocket_finish(s, &slot)
-				_ = websocket_drain(&slot)
+				websocket_drain(&slot)
 			}
 		case .Draining:
-			_ = websocket_drain(&slot)
+			websocket_drain(&slot)
 		}
 
 		if slot.phase != .Free && slot.phase != .Ended {
@@ -858,7 +858,7 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	}
 
 	slot.phase = .Upgrading
-	_ = websocket_upgrading(s, slot)
+	websocket_upgrading(s, slot)
 
 	return true
 }
@@ -900,7 +900,7 @@ websocket_upgrading :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	slot.phase = .Open
 	websocket_complete(s, slot.open_op, {})
 	slot.open_op = nil
-	_ = websocket_open(s, slot)
+	websocket_open(s, slot)
 
 	return true
 }
@@ -920,7 +920,7 @@ websocket_open :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	switch async.ws_session_resume(&slot.ws) {
 	case .Done:
 		websocket_finish(s, slot)
-		_ = websocket_drain(slot)
+		websocket_drain(slot)
 		return true
 	case .Yield:
 		progressed = true

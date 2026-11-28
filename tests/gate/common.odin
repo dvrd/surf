@@ -91,13 +91,11 @@ Session :: struct {
 
 session_cleanup :: proc(s: ^Session) {
 	if s.peer_live {
-		_ = os.process_kill(s.peer)
-		_, _ = os.process_wait(s.peer, 2 * time.Second)
+		support.kill(s.peer)
 		s.peer_live = false
 	}
 	if s.fixture_live {
-		_ = os.process_kill(s.fixture)
-		_, _ = os.process_wait(s.fixture, 2 * time.Second)
+		support.kill(s.fixture)
 		s.fixture_live = false
 	}
 	close_file(&s.out_r)
@@ -293,7 +291,7 @@ field_true :: proc(text, key: string) -> bool {
 
 build :: proc(compiler, shared, pkg, binary, sanitizer: string) -> bool {
 	fmt.eprintf("%s: build %s\n", gate_label, pkg)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	out_flag := fmt.aprintf("-out:%s", binary)
 	defer delete(out_flag)
 	collection := fmt.aprintf("-collection:shared=%s", shared)
@@ -358,7 +356,7 @@ close_file :: proc(file: ^^os.File) {
 	if file^ == nil {
 		return
 	}
-	_ = os.close(file^)
+	os.close(file^)
 	file^ = nil
 }
 

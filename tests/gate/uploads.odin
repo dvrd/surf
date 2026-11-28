@@ -46,7 +46,7 @@ Expect :: struct {
 run_uploads :: proc() {
 	gate_label = "uploads"
 
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	compiler, shared, report_path, sanitizer := uploads_parse_args()
 	root := fmt.aprintf("/tmp/okami-uploads-%d", posix.getpid())
 	defer delete(root)
@@ -141,9 +141,9 @@ uploads_handle :: proc(job: ^uploads_Job) {
 	fd := job.fd
 	free(job)
 	defer net.close(fd)
-	_ = net.set_option(fd, .TCP_Nodelay, true)
-	_ = net.set_option(fd, .Receive_Timeout, 25 * time.Second)
-	_ = net.set_option(fd, .Send_Timeout, 25 * time.Second)
+	net.set_option(fd, .TCP_Nodelay, true)
+	net.set_option(fd, .Receive_Timeout, 25 * time.Second)
+	net.set_option(fd, .Send_Timeout, 25 * time.Second)
 	conn := loopback.Conn {
 		fd = fd,
 	}
@@ -177,7 +177,7 @@ uploads_handle :: proc(job: ^uploads_Job) {
 	}
 	body_at := split + 4
 	if path == "/stall" {
-		_ = net.set_option(fd, .Receive_Buffer_Size, 4096)
+		net.set_option(fd, .Receive_Buffer_Size, 4096)
 		uploads_note(peer, method, path, length, body_at, n, {}, true)
 		time.sleep(800 * time.Millisecond)
 		return
@@ -223,7 +223,7 @@ uploads_handle :: proc(job: ^uploads_Job) {
 		status,
 		location,
 	)
-	_ = write_all(fd, &conn, peer.encrypted, text)
+	write_all(fd, &conn, peer.encrypted, text)
 }
 
 uploads_note :: proc(

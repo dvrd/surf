@@ -616,7 +616,7 @@ same_string :: proc(
 
 digest :: proc(text: string) -> string {
 	raw: [32]byte
-	_ = hash.hash_string_to_buffer(.SHA256, text, raw[:])
+	hash.hash_string_to_buffer(.SHA256, text, raw[:])
 	digits := HEX
 	buf := make([]byte, 64)
 	for b, i in raw {

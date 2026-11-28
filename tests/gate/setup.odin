@@ -27,7 +27,7 @@ handshake_mu: sync.Mutex
 run_setup :: proc() {
 	gate_label = "setup"
 
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	compiler, shared, report_path, sanitizer := setup_parse_args()
 	root := fmt.aprintf("/tmp/okami-setup-%d", posix.getpid())
 	defer delete(root)
@@ -125,7 +125,7 @@ start_dns :: proc() -> ^Dns {
 	if err != nil {
 		fail("dns listen")
 	}
-	_ = net.set_option(socket, .Receive_Timeout, 200 * time.Millisecond)
+	net.set_option(socket, .Receive_Timeout, 200 * time.Millisecond)
 	dns := new(Dns)
 	dns.socket = socket
 	worker := thread.create_and_start_with_poly_data(dns, dns_loop)
@@ -197,7 +197,7 @@ dns_loop :: proc(dns: ^Dns) {
 		reply[at + 13] = 0
 		reply[at + 14] = 0
 		reply[at + 15] = 1
-		_, _ = net.send_udp(dns.socket, reply[:n + 16], from)
+		net.send_udp(dns.socket, reply[:n + 16], from)
 	}
 }
 
@@ -248,9 +248,9 @@ serve_silent :: proc(listener: net.TCP_Socket) {
 
 hold_silent :: proc(fd: net.TCP_Socket) {
 	defer net.close(fd)
-	_ = net.set_option(fd, .Receive_Timeout, 2 * time.Second)
+	net.set_option(fd, .Receive_Timeout, 2 * time.Second)
 	buf: [4096]u8
-	_, _ = net.recv_tcp(fd, buf[:])
+	net.recv_tcp(fd, buf[:])
 	time.sleep(500 * time.Millisecond)
 }
 
@@ -270,7 +270,7 @@ serve_send :: proc(listener: net.TCP_Socket) {
 hold_send :: proc(fd: net.TCP_Socket) {
 	defer net.close(fd)
 	time.sleep(10 * time.Millisecond)
-	_ = loopback.write_full(fd, []u8{'x'})
+	loopback.write_full(fd, []u8{'x'})
 }
 
 serve_tls :: proc(listener: net.TCP_Socket) {
@@ -288,8 +288,8 @@ serve_tls :: proc(listener: net.TCP_Socket) {
 
 hold_tls :: proc(fd: net.TCP_Socket) {
 	defer net.close(fd)
-	_ = net.set_option(fd, .Receive_Timeout, 2 * time.Second)
-	_ = net.set_option(fd, .Send_Timeout, 2 * time.Second)
+	net.set_option(fd, .Receive_Timeout, 2 * time.Second)
+	net.set_option(fd, .Send_Timeout, 2 * time.Second)
 	conn := loopback.Conn {
 		fd = fd,
 	}
@@ -301,7 +301,7 @@ hold_tls :: proc(fd: net.TCP_Socket) {
 
 	if done {
 		buf: [4096]u8
-		_, _ = loopback.tls_read(&conn, buf[:])
+		loopback.tls_read(&conn, buf[:])
 		time.sleep(500 * time.Millisecond)
 	}
 }
@@ -371,7 +371,7 @@ run_mode :: proc(binary, mode: string, port: int, cert, extra: string) {
 		append(&command, extra)
 	}
 	fmt.eprintf("setup: %s\n", mode)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	process, start_error := os.process_start(
 		{command = command[:], stdout = os.stdout, stderr = os.stderr},
 	)

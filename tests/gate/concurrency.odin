@@ -14,7 +14,7 @@ import "core:time"
 run_concurrency :: proc() {
 	gate_label = "concurrency"
 
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	compiler, shared, report_path, sanitizer := parse_args()
 	root := fmt.aprintf("/tmp/okami-concurrency-%d", posix.getpid())
 	defer delete(root)
@@ -57,13 +57,13 @@ concurrency_session_abort :: proc(s: ^Session, reason: string) {
 	if len(s.peer_err.buf) > 0 {
 		fmt.eprintf("peer: %s\n", clip(string(s.peer_err.buf[:])))
 	}
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	os.exit(1)
 }
 
 concurrency_cell :: proc(peer_bin, fixture_bin, root, transport, mode: string) {
 	fmt.eprintf("concurrency: %s %s\n", transport, mode)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	dir := fmt.aprintf("%s/%s-%s", root, transport, mode)
 	defer delete(dir)
 	s := Session {

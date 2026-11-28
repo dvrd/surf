@@ -62,7 +62,7 @@ worker_n: int
 worker_mu: sync.Mutex
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	defer loopback.identity_clear()
 	parse_flags()
 	ensure_dir()
@@ -225,8 +225,8 @@ adopt :: proc(fd: net.TCP_Socket) {
 		net.close(fd)
 		fail("connection fixture cap")
 	}
-	_ = net.set_option(fd, .TCP_Nodelay, true)
-	_ = net.set_option(fd, .Send_Timeout, 12 * time.Second)
+	net.set_option(fd, .TCP_Nodelay, true)
+	net.set_option(fd, .Send_Timeout, 12 * time.Second)
 	loopback.set_recv_timeout(fd, 12 * time.Second)
 	// The listening socket is non-blocking, and an accepted socket keeps that.
 	// This worker has to wait for the next request on a kept-alive connection.
@@ -279,7 +279,7 @@ serve :: proc(job: ^Job) {
 	defer {
 		if tls_ready && !closed {
 			notify := [2]u8{1, 0}
-			_ = loopback.seal(&conn, 21, notify[:])
+			loopback.seal(&conn, 21, notify[:])
 		}
 		sync.lock(&mu)
 		key_updates += conn.updates
@@ -343,7 +343,7 @@ serve :: proc(job: ^Job) {
 
 			if mode == "idle" && n == 0 {
 				marker: [32]u8
-				_ = write_text(fmt.bprintf(marker[:], "closed-%d", job.id), "closed")
+				write_text(fmt.bprintf(marker[:], "closed-%d", job.id), "closed")
 			}
 
 			return
@@ -378,13 +378,13 @@ serve :: proc(job: ^Job) {
 				fail("fixture coordination timeout")
 			}
 			if mode == "stale" {
-				_ = net.set_option(job.fd, .Linger, time.Duration(0))
+				net.set_option(job.fd, .Linger, time.Duration(0))
 				net.close(job.fd)
 				closed = true
 			} else if mode == "peer-close" {
 				if tls_ready {
 					notify := [2]u8{1, 0}
-					_ = loopback.seal(&conn, 21, notify[:])
+					loopback.seal(&conn, 21, notify[:])
 				}
 				net.close(job.fd)
 				closed = true
@@ -697,7 +697,7 @@ peek_byte :: proc(fd: net.TCP_Socket) -> (value: u8, ok: bool) {
 }
 
 dns_serve :: proc() {
-	_ = net.set_option(dns_socket, .Receive_Timeout, 200 * time.Millisecond)
+	net.set_option(dns_socket, .Receive_Timeout, 200 * time.Millisecond)
 	buf: [4096]u8
 	handled := 0
 	for handled < 256 {
@@ -755,7 +755,7 @@ answer_dns :: proc(query: []u8, peer: net.Endpoint) {
 		copy(out[total:], answer[:])
 		total += len(answer)
 	}
-	_, _ = net.send_udp(dns_socket, out[:total], peer)
+	net.send_udp(dns_socket, out[:total], peer)
 }
 
 stopping :: proc() -> bool {
@@ -845,10 +845,10 @@ child :: proc(buf: []u8, name: string) -> string {
 }
 
 emit_line :: proc(text: string) {
-	_, _ = os.write(os.stdout, transmute([]u8)text)
+	os.write(os.stdout, transmute([]u8)text)
 	newline := [1]u8{'\n'}
-	_, _ = os.write(os.stdout, newline[:])
-	_ = os.flush(os.stdout)
+	os.write(os.stdout, newline[:])
+	os.flush(os.stdout)
 }
 
 emit_json :: proc() {
@@ -887,7 +887,7 @@ emit_json :: proc() {
 		key_updates,
 		client_key_updates,
 	)
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 write_escaped :: proc(text: string) {
@@ -895,12 +895,12 @@ write_escaped :: proc(text: string) {
 		c := text[i]
 		if c == '"' || c == '\\' {
 			pair := [2]u8{'\\', c}
-			_, _ = os.write(os.stdout, pair[:])
+			os.write(os.stdout, pair[:])
 		} else if c < 0x20 {
 			hex := [6]u8{'\\', 'u', '0', '0', HEX[c >> 4], HEX[c & 0x0f]}
-			_, _ = os.write(os.stdout, hex[:])
+			os.write(os.stdout, hex[:])
 		} else {
-			_, _ = os.write(os.stdout, transmute([]u8)text[i:i + 1])
+			os.write(os.stdout, transmute([]u8)text[i:i + 1])
 		}
 	}
 }

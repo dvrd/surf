@@ -783,7 +783,7 @@ tables_ready: bool
 
 fail :: proc(reason: string) {
 	fmt.eprintf("stream104 peer: %s\n", reason)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	loopback.identity_clear()
 	os.exit(1)
 }
@@ -3014,7 +3014,7 @@ compressed :: proc(f: ^Fixture, link: ^Link) {
 			must_write(link, payload[i:i + 1])
 		}
 	} else {
-		_ = write_all(link, payload)
+		write_all(link, payload)
 	}
 }
 
@@ -3047,7 +3047,7 @@ respond :: proc(f: ^Fixture, link: ^Link) {
 			fields = "Content-Encoding: gzip\r\nContent-Encoding: gzip\r\nConnection: close\r\n"
 		}
 		write_head(link, 200, 3, fields)
-		_ = write_all(link, bytes_of("bad"))
+		write_all(link, bytes_of("bad"))
 	case "chunk-invalid-size":
 		write_head(link, 200, -1, "Transfer-Encoding: chunked\r\nConnection: close\r\n")
 		must_write(link, bytes_of("z\r\n"))
@@ -3346,14 +3346,14 @@ redirects :: proc(f: ^Fixture) {
 	}
 	if f.mode == "redirect-deadline" {
 		time.sleep(600 * time.Millisecond)
-		_ = write_all(
+		write_all(
 			&last,
 			bytes_of("HTTP/1.1 200 Fixture\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"),
 		)
 	} else {
 		write_head(&last, 200, 2, "X-Final: yes\r\nConnection: close\r\n")
 	}
-	_ = write_all(&last, bytes_of("ok"))
+	write_all(&last, bytes_of("ok"))
 	f.decoded = 2
 	f.wire = 2
 	f.body_sha_n = digest_bytes(bytes_of("ok"), f.body_sha[:])
@@ -3496,7 +3496,7 @@ emit_line :: proc(text: string) {
 		fail("stdout")
 	}
 	// os.write is unbuffered. flush is fsync, which a pipe rejects on Darwin.
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 emit_json :: proc(f: ^Fixture) {
@@ -3617,7 +3617,7 @@ read_one :: proc(link: ^Link, dst: []u8) -> int {
 }
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	mode: string
 	directory: string
 	size: int
@@ -3688,7 +3688,7 @@ main :: proc() {
 		marker(&f, "allocation-ready")
 		wait_file(&f, "allocation-release")
 		write_head(&link, 200, 2, "X-Fault-Point: descriptors\r\nConnection: close\r\n")
-		_ = write_all(&link, bytes_of("ok"))
+		write_all(&link, bytes_of("ok"))
 		emit_json(&f)
 		return
 	}
