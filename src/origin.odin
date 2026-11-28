@@ -174,7 +174,8 @@ client_name_servers :: proc(s: ^Client_State) -> []net.Endpoint {
 		return nil
 	}
 
-	servers, _ := net.resolver_snapshot_name_servers(&s.resolver)
+	servers, valid := net.resolver_snapshot_name_servers(&s.resolver)
+	assert(valid)
 
 	return servers
 }
@@ -275,7 +276,9 @@ origin_close :: proc(s: ^Client_State, o: ^Origin) {
 	}
 
 	o.closing = true
-	_ = async.client_shutdown(&o.client, async.deadline_after(s.runtime, CLIENT_CLOSE_TIMEOUT))
+	// It refuses only an uninitialized client or a call from another task.
+	shut := async.client_shutdown(&o.client, async.deadline_after(s.runtime, CLIENT_CLOSE_TIMEOUT))
+	assert(shut.kind == .None)
 }
 
 // Resumes every origin's client, closes idle ones and frees closed ones.

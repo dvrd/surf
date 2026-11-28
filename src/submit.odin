@@ -211,7 +211,8 @@ client_execute_upload :: proc(
 
 	response: Response
 	taken := client_take(c, handle, &response)
-	_ = client_release(c, handle)
+	released := client_release(c, handle)
+	assert(released.kind == .None)
 
 	if taken.kind != .None {
 		return {}, client_error_http(taken)
@@ -262,7 +263,7 @@ upload_push_source :: proc(
 		n, read_error := io.read(upload.stream, buffer[:want])
 
 		if n > want {
-			_ = client_upload_finish(c, handle, .Unknown)
+			upload_finish_owned(c, handle, .Unknown)
 			return
 		}
 
@@ -270,13 +271,13 @@ upload_push_source :: proc(
 			if read_error == nil || read_error == .EOF {
 				read_error = .Unexpected_EOF
 			}
-			_ = client_upload_finish(c, handle, read_error)
+			upload_finish_owned(c, handle, read_error)
 			return
 		}
 
 		chunk, copied := body_chunk_copy(buffer[:n], n, s.allocator)
 		if copied.kind != .None {
-			_ = client_upload_finish(c, handle, .Unknown)
+			upload_finish_owned(c, handle, .Unknown)
 			return
 		}
 
@@ -297,7 +298,14 @@ upload_push_source :: proc(
 		remaining -= i64(n)
 	}
 
-	_ = client_upload_finish(c, handle, nil)
+	upload_finish_owned(c, handle, nil)
+}
+
+// client_execute_upload holds the handle until its request is done, so ending
+// the upload cannot be refused.
+upload_finish_owned :: proc(c: ^Client, handle: Request_Handle, source_error: io.Error) {
+	finished := client_upload_finish(c, handle, source_error)
+	assert(finished.kind == .None)
 }
 
 // One request on a runtime that lives for this call, on the calling thread.
@@ -436,7 +444,6 @@ execute_run :: proc(
 	   error.kind != .None {
 		return {}, {kind = .IO_Failed, phase = .Configuration, write_effect = .Not_Sent}
 	}
-	defer async.destroy(&r)
 
 	c: Client
 	capacities := Capacities {
@@ -454,6 +461,10 @@ execute_run :: proc(
 		{http = config, capacities = capacities},
 		runtime.heap_allocator(),
 	); error.kind != .None {
+		// A runtime that never started is destroyed in place.
+		unused := async.destroy(&r)
+		assert(unused.kind == .None)
+
 		return {}, client_error_http(error)
 	}
 
@@ -468,16 +479,37 @@ execute_run :: proc(
 	}
 
 	handle, submitted := submit(&c, request, {}, options)
-	_ = async.run(&r)
+	ran := async.run(&r)
 
 	if submitted.kind != .None {
 		failure = client_error_http(submitted)
-	} else if taken := client_take(&c, handle, &response); taken.kind != .None {
-		failure = client_error_http(taken)
+	} else {
+		taken := client_take(&c, handle, &response)
+
+		if taken.kind == .Pending {
+			// Only a runtime that stopped early leaves the request unfinished,
+			// and nothing says how much of it reached the server.
+			assert(ran.kind != .None)
+			failure = {
+				kind         = .IO_Failed,
+				phase        = .Configuration,
+				write_effect = .Unknown,
+			}
+		} else if taken.kind != .None {
+			failure = client_error_http(taken)
+		}
+
+		released := client_release(&c, handle)
+		assert(released.kind == .None)
 	}
 
-	_ = client_release(&c, handle)
-	_ = client_destroy(&c)
+	destroyed := client_destroy(&c)
+	torn := async.destroy(&r)
+
+	// A runtime that ran to its end leaves the client's task finished and can
+	// always be destroyed. One that stopped early has failed the request
+	// above, and what it still holds stays allocated.
+	assert(ran.kind != .None || destroyed.kind == .None && torn.kind == .None)
 
 	return
 }

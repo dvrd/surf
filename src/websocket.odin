@@ -765,7 +765,9 @@ websocket_step :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 		if s.closing && !slot.close_sent {
 			slot.close_sent = true
-			_ = async.ws_close(&slot.ws, 1001, "")
+			// An open session on this task takes a valid Close.
+			sent := async.ws_close(&slot.ws, 1001, "")
+			assert(sent.kind == .None)
 		}
 
 		return websocket_open(s, slot)
@@ -1055,7 +1057,11 @@ websocket_end_error :: proc(close: async.WS_Close) -> async.Error {
 
 // Waits for the Stream's teardown, then destroys it.
 websocket_drain :: proc(slot: ^WebSocket_Slot) -> bool {
-	_ = async.stream_drive(&slot.stream)
+	// A drive error is terminal for the Stream: it is torn down and driven
+	// until it is quiescent.
+	if async.stream_drive(&slot.stream).kind != .None {
+		async.stream_abort(&slot.stream)
+	}
 
 	if async.stream_quiescent(&slot.stream) {
 		async.stream_destroy(&slot.stream)
