@@ -38,12 +38,14 @@ origin_get :: proc(
 	error: HTTP_Error,
 ) {
 	for o in s.origins {
-		if !o.closing &&
-		   o.secure == u.secure &&
-		   o.port == u.port &&
-		   o.decode == decode &&
-		   strings.equal_fold(o.host, u.host) {
-			return o, false, {}
+		is_same_host := strings.equal_fold(o.host, u.host)
+		is_same_port := o.port == u.port
+		is_same_secure := o.secure == u.secure
+		is_same_decode := o.decode == decode
+
+		if !o.closing && is_same_secure && is_same_port && is_same_decode && is_same_host {
+			origin = o
+			return
 		}
 	}
 
@@ -51,14 +53,22 @@ origin_get :: proc(
 		for o in s.origins {
 			if !o.closing && o.active == 0 {
 				origin_close(s, o)
+
 				break
 			}
 		}
-		return nil, true, {}
+
+		waiting = true
+		return
 	}
 
 	if len(u.host) > len(Origin{}.host_buf) {
-		return nil, false, {kind = .Invalid_URL, phase = .Configuration, write_effect = .Not_Sent}
+		error = {
+			kind         = .Invalid_URL,
+			phase        = .Configuration,
+			write_effect = .Not_Sent,
+		}
+		return
 	}
 
 	o, allocation := new(Origin, s.allocator)

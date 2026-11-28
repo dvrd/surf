@@ -66,45 +66,35 @@ http_error_classify :: proc(
 	if carried_phase == .Deadline || carried_phase == .Cancellation {
 		result.phase = carried_phase
 	}
+
 	result.write_effect = effect
 	if result.status == 0 {
 		result.status = status
 	}
+
 	return result
 }
 
 http_network_phase :: proc(error: net.Network_Error) -> HTTP_Phase {
-	if error == nil {
-		return .Unknown
-	}
+	if error == nil do return .Unknown
 
 	#partial switch cause in error {
 	case net.Resolve_Error:
 		return .DNS
 	case net.DNS_Error:
-		if cause == .Timeout {
-			return .Deadline
-		}
+		if cause == .Timeout do return .Deadline
 		return .DNS
 	case net.Dial_Error:
-		if cause == .Timeout {
-			return .Deadline
-		}
+		if cause == .Timeout do return .Deadline
 		return .Connect
 	case net.TCP_Recv_Error:
-		if cause == .Timeout {
-			return .Deadline
-		}
+		if cause == .Timeout do return .Deadline
 		return .Read
 	case net.TCP_Send_Error:
-		if cause == .Timeout {
-			return .Deadline
-		}
+		if cause == .Timeout do return .Deadline
 		return .Write
 	case net.Connection_Error:
-		if cause == .Cancelled {
-			return .Cancellation
-		}
+		if cause == .Cancelled do return .Cancellation
 	case net.Create_Socket_Error:
 		return .Connect
 	case net.Parse_Endpoint_Error:
