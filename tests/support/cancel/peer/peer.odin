@@ -621,8 +621,8 @@ quiet_close :: proc(fd: net.TCP_Socket, conn: ^loopback.Conn, secure: bool) -> b
 	one: [1]u8
 	for {
 		if secure {
-			n, _ := loopback.tls_read(conn, one[:])
-			return n == 0
+			n, status := loopback.tls_read(conn, one[:])
+			return n == 0 && status == .Closed
 		}
 		n, err := net.recv_tcp(fd, one[:])
 		if n != 0 {

@@ -174,9 +174,12 @@ main :: proc() {
 		}
 	} else {
 		one: [1]u8
-		n, _ := read_some(&stream, one[:])
+		n, read_error := read_some(&stream, one[:])
 		if n != 0 {
 			fail("retired stream accepted B bytes")
+		}
+		if read_error == .Timeout {
+			fail("retired stream was not closed")
 		}
 	}
 	alpn := ""

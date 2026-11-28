@@ -207,7 +207,14 @@ server_serve :: proc(connection: ^Server_Connection) {
 			}
 		}
 
-		length, _ := content_length(string(pending[:split]))
+		// An absent Content-Length is zero; a malformed one ends the connection.
+		length, length_valid := content_length(string(pending[:split]))
+
+		if !length_valid {
+			net.close(socket)
+			return
+		}
+
 		consumed := split + 4
 
 		if !s.early {

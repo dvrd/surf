@@ -354,10 +354,10 @@ serve :: proc(job: ^Job) {
 		body_buf: [4096]u8
 		path, path_ok := copy_fit(path_buf[:], head.path)
 		method, method_ok := copy_fit(method_buf[:], head.method)
-		host_header, _ := loopback.header_value(head.headers, "host")
+		host_header, has_host := loopback.header_value(head.headers, "host")
 		host, host_ok := copy_fit(host_buf[:], host_header)
 		body, body_ok := copy_fit(body_buf[:], string(head.body))
-		if !path_ok || !method_ok || !host_ok || !body_ok {
+		if !path_ok || !method_ok || !has_host || !host_ok || !body_ok {
 			fail("request field")
 		}
 		reply: [1024]u8

@@ -169,7 +169,10 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 		finished := support.eq_string(native, "error", "None") && two
 		// Point 4 waits on the network afterwards, so its cancel always lands
 		// first. A later point may finish before the cancel does.
-		point, _ := support.int_field(native, "point")
+		point, point_found := support.int_field(native, "point")
+		if !point_found {
+			return 0, "point"
+		}
 		if !cancelled && (point == 4 || !finished) {
 			return 0, "cancellation"
 		}

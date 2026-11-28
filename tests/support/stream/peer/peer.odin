@@ -2566,8 +2566,8 @@ link_read :: proc(link: ^Link, dst: []u8) -> (n: int, bad: bool) {
 	}
 	for {
 		if link.encrypted {
-			got, _ := loopback.tls_read(&link.conn, dst)
-			if got > 0 {
+			got, status := loopback.tls_read(&link.conn, dst)
+			if status == .Ok && got > 0 {
 				return got, false
 			}
 			return 0, true
@@ -3609,11 +3609,6 @@ parse_flags :: proc(mode, directory: ^string, size: ^int, encrypted, barrier: ^b
 	if directory^ == "" || size^ < 0 || size^ > MAX_BODY {
 		fail("fixture options")
 	}
-}
-
-read_one :: proc(link: ^Link, dst: []u8) -> int {
-	n, _ := link_read(link, dst)
-	return n
 }
 
 main :: proc() {
