@@ -77,7 +77,7 @@ held_mu: sync.Mutex
 address_buf: [64]u8
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	parse_flags()
 	if err := os.make_directory_all(directory, DIR_PERM); err != nil && err != .Exist {
 		fail("directory")
@@ -621,8 +621,8 @@ quiet_close :: proc(fd: net.TCP_Socket, conn: ^loopback.Conn, secure: bool) -> b
 	one: [1]u8
 	for {
 		if secure {
-			n, _ := loopback.tls_read(conn, one[:])
-			return n == 0
+			n, status := loopback.tls_read(conn, one[:])
+			return n == 0 && status == .Closed
 		}
 		n, err := net.recv_tcp(fd, one[:])
 		if n != 0 {
@@ -734,10 +734,10 @@ child :: proc(buf: []u8, name: string) -> string {
 }
 
 emit_line :: proc(text: string) {
-	_, _ = os.write(os.stdout, transmute([]u8)text)
+	os.write(os.stdout, transmute([]u8)text)
 	newline := [1]u8{'\n'}
-	_, _ = os.write(os.stdout, newline[:])
-	_ = os.flush(os.stdout)
+	os.write(os.stdout, newline[:])
+	os.flush(os.stdout)
 }
 
 emit_json :: proc() {
@@ -803,7 +803,7 @@ emit_json :: proc() {
 	write_escaped(phase)
 	fmt.fprintf(os.stdout, `","tls":%t}}`, encrypted)
 	fmt.fprint(os.stdout, "\n")
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 write_escaped :: proc(text: string) {
@@ -811,12 +811,12 @@ write_escaped :: proc(text: string) {
 		c := text[i]
 		if c == '"' || c == '\\' {
 			pair := [2]u8{'\\', c}
-			_, _ = os.write(os.stdout, pair[:])
+			os.write(os.stdout, pair[:])
 		} else if c < 0x20 {
 			hex := [6]u8{'\\', 'u', '0', '0', HEX[c >> 4], HEX[c & 0x0f]}
-			_, _ = os.write(os.stdout, hex[:])
+			os.write(os.stdout, hex[:])
 		} else {
-			_, _ = os.write(os.stdout, transmute([]u8)text[i:i + 1])
+			os.write(os.stdout, transmute([]u8)text[i:i + 1])
 		}
 	}
 }

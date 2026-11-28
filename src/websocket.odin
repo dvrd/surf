@@ -707,14 +707,14 @@ websockets_cancel :: proc(s: ^Client_State) -> bool {
 			websocket_end(s, &slot, {error = {kind = .Cancelled}})
 		case .Upgrading:
 			websocket_dial_abort(s, &slot, {error = {kind = .Cancelled}})
-			_ = websocket_drain(&slot)
+			websocket_drain(&slot)
 		case .Open:
 			if async.ws_session_cancel(&slot.ws) == .Done {
 				websocket_finish(s, &slot)
-				_ = websocket_drain(&slot)
+				websocket_drain(&slot)
 			}
 		case .Draining:
-			_ = websocket_drain(&slot)
+			websocket_drain(&slot)
 		}
 
 		if slot.phase != .Free && slot.phase != .Ended {
@@ -765,7 +765,9 @@ websocket_step :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 		if s.closing && !slot.close_sent {
 			slot.close_sent = true
-			_ = async.ws_close(&slot.ws, 1001, "")
+			// An open session on this task takes a valid Close.
+			sent := async.ws_close(&slot.ws, 1001, "")
+			assert(sent.kind == .None)
 		}
 
 		return websocket_open(s, slot)
@@ -856,7 +858,7 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	}
 
 	slot.phase = .Upgrading
-	_ = websocket_upgrading(s, slot)
+	websocket_upgrading(s, slot)
 
 	return true
 }
@@ -898,7 +900,7 @@ websocket_upgrading :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	slot.phase = .Open
 	websocket_complete(s, slot.open_op, {})
 	slot.open_op = nil
-	_ = websocket_open(s, slot)
+	websocket_open(s, slot)
 
 	return true
 }
@@ -918,7 +920,7 @@ websocket_open :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	switch async.ws_session_resume(&slot.ws) {
 	case .Done:
 		websocket_finish(s, slot)
-		_ = websocket_drain(slot)
+		websocket_drain(slot)
 		return true
 	case .Yield:
 		progressed = true
@@ -1011,7 +1013,9 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 // The session ended: every pending operation completes with how it ended. A
 // close completes cleanly after our Close or after the peer's answered it.
 websocket_finish :: proc(s: ^Client_State, slot: ^WebSocket_Slot) {
-	closed, _ := async.ws_session_closed(&slot.ws)
+	// Called only once the session has ended, on its own task.
+	closed, ended_session := async.ws_session_closed(&slot.ws)
+	assert(ended_session)
 	async.ws_session_destroy(&slot.ws)
 	ended := WebSocket_Result {
 		error = websocket_end_error(closed),
@@ -1055,7 +1059,11 @@ websocket_end_error :: proc(close: async.WS_Close) -> async.Error {
 
 // Waits for the Stream's teardown, then destroys it.
 websocket_drain :: proc(slot: ^WebSocket_Slot) -> bool {
-	_ = async.stream_drive(&slot.stream)
+	// A drive error is terminal for the Stream: it is torn down and driven
+	// until it is quiescent.
+	if async.stream_drive(&slot.stream).kind != .None {
+		async.stream_abort(&slot.stream)
+	}
 
 	if async.stream_quiescent(&slot.stream) {
 		async.stream_destroy(&slot.stream)

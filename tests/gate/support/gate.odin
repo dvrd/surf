@@ -21,7 +21,7 @@ Gate :: struct {
 }
 
 begin :: proc(name: string) -> Gate {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	g := Gate {
 		name      = name,
 		sanitizer = "none",
@@ -68,20 +68,20 @@ end :: proc(g: ^Gate) {
 	}
 	root := g.root
 	g.root = ""
-	_ = os.remove_all(root)
+	os.remove_all(root)
 	delete(root)
 }
 
 fail :: proc(g: ^Gate, reason: string) {
 	fmt.eprintf("%s: %s\n", g.name, reason)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	end(g)
 	os.exit(1)
 }
 
 note :: proc(g: ^Gate, text: string) {
 	fmt.eprintf("%s: %s\n", g.name, text)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 }
 
 path :: proc(g: ^Gate, name: string) -> string {
@@ -125,8 +125,7 @@ build :: proc(g: ^Gate, pkg, binary: string, sanitize: bool, extra: ..string) ->
 	}
 	state, wait_error := os.process_wait(process, 180 * time.Second)
 	if wait_error != nil {
-		_ = os.process_kill(process)
-		_, _ = os.process_wait(process, 2 * time.Second)
+		kill(process)
 		return false
 	}
 	return state.exit_code == 0

@@ -156,7 +156,7 @@ serve_h2 :: proc(conn: ^loopback.Conn) {
 		settings_id = 0x02,
 		value       = 0,
 	}
-	_ = nghttp2_submit_settings(h.session, 0, &push[0], 1)
+	nghttp2_submit_settings(h.session, 0, &push[0], 1)
 
 	for {
 		if !h2_send(&h) {
@@ -388,7 +388,7 @@ h2_respond :: proc(h: ^H2, stream: ^Stream) {
 	switch path {
 	case "/reset":
 		stream.responded = true
-		_ = nghttp2_submit_rst_stream(h.session, 0, stream.id, INTERNAL_ERROR)
+		nghttp2_submit_rst_stream(h.session, 0, stream.id, INTERNAL_ERROR)
 		return
 	case "/stall", "/cancel":
 		if stream.reply_n == 0 && stream.stall && time.diff(stream.stall_at, time.now()) < 0 {
@@ -447,7 +447,7 @@ h2_submit :: proc(h: ^H2, stream: ^Stream) {
 		provider.read_callback = h2_read
 		prd = &provider
 	}
-	_ = nghttp2_submit_response2(h.session, stream.id, &nv, 1, prd)
+	nghttp2_submit_response2(h.session, stream.id, &nv, 1, prd)
 }
 
 h2_read :: proc "c" (

@@ -21,7 +21,7 @@ seen: [dynamic]string
 run_outcomes :: proc() {
 	gate_label = "outcomes"
 
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	compiler, report_path, sanitize := outcomes_parse_args()
 	root := fmt.aprintf("/tmp/okami-outcomes-%d", posix.getpid())
 	defer delete(root)
@@ -168,9 +168,9 @@ outcomes_handle_conn :: proc(box: ^Conn) {
 
 outcomes_handle :: proc(fd: net.TCP_Socket, encrypted: bool) {
 	defer net.close(fd)
-	_ = net.set_option(fd, .TCP_Nodelay, true)
-	_ = net.set_option(fd, .Receive_Timeout, 3 * time.Second)
-	_ = net.set_option(fd, .Send_Timeout, 3 * time.Second)
+	net.set_option(fd, .TCP_Nodelay, true)
+	net.set_option(fd, .Receive_Timeout, 3 * time.Second)
+	net.set_option(fd, .Send_Timeout, 3 * time.Second)
 	conn := loopback.Conn {
 		fd = fd,
 	}
@@ -223,7 +223,7 @@ outcomes_handle :: proc(fd: net.TCP_Socket, encrypted: bool) {
 	}
 	record(path)
 	if path == "/native-redirect" {
-		_ = write_all(
+		write_all(
 			fd,
 			&conn,
 			encrypted,
@@ -232,7 +232,7 @@ outcomes_handle :: proc(fd: net.TCP_Socket, encrypted: bool) {
 		return
 	}
 	if path == "/native-unsafe-redirect" {
-		_ = write_all(
+		write_all(
 			fd,
 			&conn,
 			encrypted,
@@ -247,14 +247,14 @@ outcomes_handle :: proc(fd: net.TCP_Socket, encrypted: bool) {
 		return
 	}
 	if strings.has_suffix(path, "malformed") {
-		_ = write_all(fd, &conn, encrypted, "HTTP/1.1 bad status\r\n\r\n")
+		write_all(fd, &conn, encrypted, "HTTP/1.1 bad status\r\n\r\n")
 		return
 	}
 	if strings.has_suffix(path, "large") {
-		_ = write_large(fd, &conn, encrypted)
+		write_large(fd, &conn, encrypted)
 		return
 	}
-	_ = write_all(
+	write_all(
 		fd,
 		&conn,
 		encrypted,

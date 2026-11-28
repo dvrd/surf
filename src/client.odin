@@ -33,6 +33,7 @@ CLIENT_DEFAULT_WEBSOCKETS :: 8
 CLIENT_DEFAULT_IDLE_TIMEOUT :: 30 * time.Second
 CLIENT_MAX_REQUESTS :: 4096
 CLIENT_MAX_ORIGINS :: 1024
+CLIENT_MAX_CONNECTIONS :: 256
 CLIENT_MAX_CHUNKS :: 64
 CLIENT_MAX_WEBSOCKETS :: 256
 DNS_MAX_NAME_SERVERS :: 8
@@ -42,6 +43,19 @@ DNS_HOSTS_ENTRIES :: 8
 // Bounds a graceful close of an origin's connections.
 CLIENT_CLOSE_TIMEOUT :: 2 * time.Second
 CLIENT_READ_BYTES :: 16 << 10
+// Reads of one buffered body per task turn, so one large response cannot hold
+// the client's lock and starve the other requests.
+CLIENT_BODY_STEP_LIMIT :: 64
+
+#assert(CLIENT_DEFAULT_REQUESTS > 0 && CLIENT_DEFAULT_REQUESTS <= CLIENT_MAX_REQUESTS)
+#assert(CLIENT_DEFAULT_ORIGINS > 0 && CLIENT_DEFAULT_ORIGINS <= CLIENT_MAX_ORIGINS)
+#assert(CLIENT_DEFAULT_CONNECTIONS > 0 && CLIENT_DEFAULT_CONNECTIONS <= CLIENT_MAX_CONNECTIONS)
+#assert(CLIENT_DEFAULT_UPLOAD_CHUNKS > 0 && CLIENT_DEFAULT_UPLOAD_CHUNKS <= CLIENT_MAX_CHUNKS)
+#assert(CLIENT_DEFAULT_RESPONSE_CHUNKS > 0 && CLIENT_DEFAULT_RESPONSE_CHUNKS <= CLIENT_MAX_CHUNKS)
+#assert(CLIENT_DEFAULT_WEBSOCKETS >= 0 && CLIENT_DEFAULT_WEBSOCKETS <= CLIENT_MAX_WEBSOCKETS)
+// A slot index fits the u32 of a Request_Handle and of the index queues.
+#assert(CLIENT_MAX_REQUESTS <= 1 << 32 - 1)
+#assert(CLIENT_BODY_STEP_LIMIT > 0)
 
 Request_Handle :: struct {
 	owner_id:   u64,
@@ -164,6 +178,8 @@ Client_State :: struct {
 	system_roots:   ^async.Root_Pool,
 	own_h3:         bool,
 	read_buffer:    [CLIENT_READ_BYTES]u8,
+	// A request stopped at a step limit with work left: resume without waiting.
+	step_yield:     bool,
 	// One request, then the task closes and shuts the runtime down.
 	once:           bool,
 	closing:        bool,
@@ -199,6 +215,7 @@ client_init :: proc(
 	   caps.origins <= 0 ||
 	   caps.origins > CLIENT_MAX_ORIGINS ||
 	   caps.connections_per_origin <= 0 ||
+	   caps.connections_per_origin > CLIENT_MAX_CONNECTIONS ||
 	   caps.upload_chunks <= 0 ||
 	   caps.upload_chunks > CLIENT_MAX_CHUNKS ||
 	   caps.response_chunks <= 0 ||
@@ -257,8 +274,8 @@ client_init :: proc(
 		client_state_free(s)
 		return {kind = .Allocation_Failed}
 	}
-	s.wake = wake
 
+	s.wake = wake
 	c._self, c._state = c, s
 
 	if error := async.spawn(runtime, &s.task); error.kind != .None {
@@ -292,8 +309,10 @@ client_start :: proc(
 	}
 
 	if error := client_init(c, r, config, allocator); error.kind != .None {
-		_ = async.destroy(r)
-		free(r, allocator)
+		if freed := client_runtime_free(r, allocator); freed.kind != .None {
+			return client_runtime_error(freed)
+		}
+
 		return error
 	}
 
@@ -302,9 +321,15 @@ client_start :: proc(
 	if error := async.start(r); error.kind != .None {
 		s := c._state
 		c._self, c._state = nil, nil
-		_ = async.destroy(r)
+
+		// The client's task is registered with the runtime, so its state is
+		// freed only once the runtime is gone.
+		if freed := client_runtime_free(r, allocator); freed.kind != .None {
+			return client_runtime_error(freed)
+		}
+
 		client_state_free(s)
-		free(r, allocator)
+
 		return client_runtime_error(error)
 	}
 
@@ -344,6 +369,11 @@ client_quiescent :: proc(c: ^Client) -> bool {
 // With client_start: closes the client, waits for its requests and joins its
 // thread. With client_init: .Pending until client_quiescent; close first.
 // Responses not yet taken are freed.
+//
+// .Error is what the client's own runtime failed with. If the runtime refused
+// to be destroyed, c is still a client and client_destroy can be called again.
+// Otherwise the client is gone, and the error is one the runtime met while it
+// ran.
 client_destroy :: proc(c: ^Client) -> Client_Error {
 	s, error := client_state(c)
 	if error.kind != .None {
@@ -355,16 +385,28 @@ client_destroy :: proc(c: ^Client) -> Client_Error {
 			return {kind = .Would_Deadlock}
 		}
 
-		_ = client_close(c)
+		closed := client_close(c)
+		assert(closed.kind == .None)
 		sync.sema_wait(&s.finished_sema)
 		r := s.runtime
-		async.shutdown(r)
-		_ = async.join(r)
-		_ = async.destroy(r)
 		allocator := s.allocator
+		async.shutdown(r)
+		joined := async.join(r)
+
+		if freed := client_runtime_free(r, allocator); freed.kind != .None {
+			// Posted again so the next client_destroy does not wait for a task
+			// that has already ended.
+			sync.sema_post(&s.finished_sema)
+			return client_runtime_error(freed)
+		}
+
 		c._self, c._state = nil, nil
 		client_state_free(s)
-		free(r, allocator)
+
+		if joined.kind != .None {
+			return client_runtime_error(joined)
+		}
+
 		return {}
 	}
 
@@ -419,19 +461,32 @@ client_state_alloc :: proc(s: ^Client_State) -> Client_Error {
 }
 
 client_resolver_prepare :: proc(s: ^Client_State) -> Client_Error {
-	if error := net.resolver_snapshot_prepare(
+	error := net.resolver_snapshot_prepare(
 		&s.resolver,
 		{
 			name_servers = s.config.resolver.name_servers,
 			limits = net.DEFAULT_RESOLVER_SNAPSHOT_LIMITS,
 		},
 		s.allocator,
-	); error != nil {
+	)
+	if error != nil {
 		// No resolver configuration: IP literals still work.
 		return {}
 	}
 
 	s.resolver_ready = true
+
+	return {}
+}
+
+// Destroys and frees a runtime client_start made. A runtime that refuses is
+// still live, so it stays allocated.
+client_runtime_free :: proc(r: ^async.Runtime, allocator: mem.Allocator) -> async.Error {
+	if error := async.destroy(r); error.kind != .None {
+		return error
+	}
+
+	free(r, allocator)
 
 	return {}
 }
@@ -455,7 +510,9 @@ client_state_free :: proc(s: ^Client_State) {
 	}
 
 	if s.own_h3 && s.h3_pool != nil {
-		async.h3_pool_destroy(s.h3_pool)
+		// Every origin that used the pool is gone, so it has no users left.
+		destroyed := async.h3_pool_destroy(s.h3_pool)
+		assert(destroyed.kind == .None)
 		free(s.h3_pool, s.allocator)
 	}
 

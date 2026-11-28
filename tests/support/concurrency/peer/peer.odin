@@ -58,7 +58,7 @@ listener_mu: sync.Mutex
 listener_open: bool
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	parse_flags()
 	if err := os.make_directory_all(directory, DIR_PERM); err != nil && err != .Exist {
 		fail("directory")
@@ -157,9 +157,9 @@ accept_loop :: proc() {
 			peak = active
 		}
 		sync.unlock(&mu)
-		_ = net.set_option(fd, .TCP_Nodelay, true)
-		_ = net.set_option(fd, .Send_Timeout, 20 * time.Second)
-		_ = net.set_option(fd, .Receive_Timeout, 20 * time.Second)
+		net.set_option(fd, .TCP_Nodelay, true)
+		net.set_option(fd, .Send_Timeout, 20 * time.Second)
+		net.set_option(fd, .Receive_Timeout, 20 * time.Second)
 		job := new(Job)
 		job.fd = fd
 		job.id = id
@@ -376,10 +376,10 @@ child :: proc(buf: []u8, name: string) -> string {
 }
 
 emit_line :: proc(text: string) {
-	_, _ = os.write(os.stdout, transmute([]u8)text)
+	os.write(os.stdout, transmute([]u8)text)
 	newline := [1]u8{'\n'}
-	_, _ = os.write(os.stdout, newline[:])
-	_ = os.flush(os.stdout)
+	os.write(os.stdout, newline[:])
+	os.flush(os.stdout)
 }
 
 emit_json :: proc() {
@@ -408,7 +408,7 @@ emit_json :: proc() {
 	)
 	write_escaped(mode)
 	fmt.fprint(os.stdout, "\"}\n")
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 write_escaped :: proc(text: string) {
@@ -416,12 +416,12 @@ write_escaped :: proc(text: string) {
 		c := text[i]
 		if c == '"' || c == '\\' {
 			pair := [2]u8{'\\', c}
-			_, _ = os.write(os.stdout, pair[:])
+			os.write(os.stdout, pair[:])
 		} else if c < 0x20 {
 			hex := [6]u8{'\\', 'u', '0', '0', HEX[c >> 4], HEX[c & 0x0f]}
-			_, _ = os.write(os.stdout, hex[:])
+			os.write(os.stdout, hex[:])
 		} else {
-			_, _ = os.write(os.stdout, transmute([]u8)text[i:i + 1])
+			os.write(os.stdout, transmute([]u8)text[i:i + 1])
 		}
 	}
 }

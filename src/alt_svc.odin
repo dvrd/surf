@@ -33,17 +33,21 @@ alt_svc_note :: proc(
 	if cache == nil || !authenticated || !secure || len(host) == 0 || len(host) > 256 {
 		return false
 	}
+
 	effective_port := origin_port
 	if effective_port == 0 {
 		effective_port = 443
 	}
+
 	port, ma, parsed := alt_svc_h3(value)
 	if !parsed || ma <= 0 {
 		return false
 	}
+
 	if ma > ALT_SVC_MAX_AGE {
 		ma = ALT_SVC_MAX_AGE
 	}
+
 	index := cache.next % ALT_SVC_SLOTS
 	replaced := false
 	for i in 0 ..< ALT_SVC_SLOTS {
@@ -55,6 +59,7 @@ alt_svc_note :: proc(
 			break
 		}
 	}
+
 	slot := &cache.slots[index]
 	copy(slot.host[:], host)
 	slot.host_len = len(host)
@@ -65,6 +70,7 @@ alt_svc_note :: proc(
 	if !replaced {
 		cache.next += 1
 	}
+
 	return true
 }
 
@@ -81,9 +87,11 @@ alt_svc_lookup :: proc(
 	if effective_port == 0 {
 		effective_port = 443
 	}
+
 	if cache == nil {
 		return 0, false
 	}
+
 	for i in 0 ..< ALT_SVC_SLOTS {
 		slot := &cache.slots[i]
 		if !slot.used ||
@@ -99,6 +107,7 @@ alt_svc_lookup :: proc(
 
 		return slot.port, true
 	}
+
 	return 0, false
 }
 
@@ -111,13 +120,14 @@ alt_svc_h3 :: proc(value: string) -> (port, ma: int, ok: bool) {
 	if at < 0 {
 		return
 	}
+
 	rest := value[at + 4:]
 	end := strings.index(rest, "\"")
 	if end <= 0 {
 		return
 	}
-	token := rest[:end]
 
+	token := rest[:end]
 	if len(token) > 1 && token[0] == ':' {
 		token = token[1:]
 	}
@@ -128,8 +138,9 @@ alt_svc_h3 :: proc(value: string) -> (port, ma: int, ok: bool) {
 
 	for rune in token {
 		if !is_digit(rune) {
-			return
+			return 0, 0, false
 		}
+
 		port = port * 10 + int(rune - '0')
 		if port > 65535 {
 			return 0, 0, false
@@ -139,16 +150,18 @@ alt_svc_h3 :: proc(value: string) -> (port, ma: int, ok: bool) {
 	if port == 0 {
 		return
 	}
+
 	tail := rest[end + 1:]
 	loc := strings.index(tail, "ma=")
 	if loc < 0 {
-		return
+		return 0, 0, false
 	}
 
 	for rune in tail[loc + 3:] {
 		if !is_digit(rune) {
 			break
 		}
+
 		ma = ma * 10 + int(rune - '0')
 
 		if ma > ALT_SVC_MAX_AGE {
@@ -157,7 +170,9 @@ alt_svc_h3 :: proc(value: string) -> (port, ma: int, ok: bool) {
 		}
 	}
 
-	ok = ma > 0
+	if ma == 0 {
+		return 0, 0, false
+	}
 
-	return
+	return port, ma, true
 }

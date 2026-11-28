@@ -170,7 +170,10 @@ cancel_verify :: proc(item: cancel_Case, native, peer: json.Value) -> string {
 			continue
 		}
 		if held < 2 {
-			path, _ := support.string_field(event, "path")
+			path, path_found := support.string_field(event, "path")
+			if !path_found {
+				return "held path"
+			}
 			held_paths[held] = path
 		}
 		if held == 0 {
@@ -437,28 +440,44 @@ load_cases :: proc() -> (cases: [dynamic]cancel_Case, ok: bool) {
 			free_cases(&cases)
 			return
 		}
-		row.phase, _ = clone_field(item, "phase")
-		row.transport, _ = clone_field(item, "transport")
-		row.action, _ = clone_field(item, "action")
-		row.layer, _ = clone_field(item, "layer")
-		row.expected_stage, _ = clone_field(item, "expected_stage")
-		row.expected_terminal, _ = clone_field(item, "expected_terminal_phase")
-		row.expected_runtime, _ = clone_field(item, "expected_runtime_error")
+		has_phase, has_transport, has_action, has_layer: bool
+		row.phase, has_phase = clone_field(item, "phase")
+		row.transport, has_transport = clone_field(item, "transport")
+		row.action, has_action = clone_field(item, "action")
+		row.layer, has_layer = clone_field(item, "layer")
+		if !has_phase || !has_transport || !has_action || !has_layer {
+			free_cases(&cases)
+			return
+		}
+		// Each layer has its own expectation fields; the layer's branch below
+		// requires the ones it reads.
+		has_stage, has_terminal, has_runtime: bool
+		row.expected_stage, has_stage = clone_field(item, "expected_stage")
+		row.expected_terminal, has_terminal = clone_field(item, "expected_terminal_phase")
+		row.expected_runtime, has_runtime = clone_field(item, "expected_runtime_error")
 		want := fmt.tprintf("%s-%s-%s", row.phase, row.transport, row.action)
 		if row.name != want {
 			free_cases(&cases)
 			return
 		}
 		if row.layer == "public_client" {
-			class, _ := support.string_field(item, "class")
-			if class != "held_phase" || row.expected_stage == "" || row.expected_terminal == "" {
+			class, has_class := support.string_field(item, "class")
+			if !has_class ||
+			   class != "held_phase" ||
+			   !has_stage ||
+			   !has_terminal ||
+			   row.expected_stage == "" ||
+			   row.expected_terminal == "" {
 				free_cases(&cases)
 				return
 			}
 			public += 1
 		} else if row.layer == "runtime_connect_slot" {
-			class, _ := support.string_field(item, "class")
-			if class != "accepted_connecting_boundary" || row.expected_runtime == "" {
+			class, has_class := support.string_field(item, "class")
+			if !has_class ||
+			   class != "accepted_connecting_boundary" ||
+			   !has_runtime ||
+			   row.expected_runtime == "" {
 				free_cases(&cases)
 				return
 			}

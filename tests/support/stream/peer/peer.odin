@@ -783,7 +783,7 @@ tables_ready: bool
 
 fail :: proc(reason: string) {
 	fmt.eprintf("stream104 peer: %s\n", reason)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	loopback.identity_clear()
 	os.exit(1)
 }
@@ -2566,8 +2566,8 @@ link_read :: proc(link: ^Link, dst: []u8) -> (n: int, bad: bool) {
 	}
 	for {
 		if link.encrypted {
-			got, _ := loopback.tls_read(&link.conn, dst)
-			if got > 0 {
+			got, status := loopback.tls_read(&link.conn, dst)
+			if status == .Ok && got > 0 {
 				return got, false
 			}
 			return 0, true
@@ -3014,7 +3014,7 @@ compressed :: proc(f: ^Fixture, link: ^Link) {
 			must_write(link, payload[i:i + 1])
 		}
 	} else {
-		_ = write_all(link, payload)
+		write_all(link, payload)
 	}
 }
 
@@ -3047,7 +3047,7 @@ respond :: proc(f: ^Fixture, link: ^Link) {
 			fields = "Content-Encoding: gzip\r\nContent-Encoding: gzip\r\nConnection: close\r\n"
 		}
 		write_head(link, 200, 3, fields)
-		_ = write_all(link, bytes_of("bad"))
+		write_all(link, bytes_of("bad"))
 	case "chunk-invalid-size":
 		write_head(link, 200, -1, "Transfer-Encoding: chunked\r\nConnection: close\r\n")
 		must_write(link, bytes_of("z\r\n"))
@@ -3247,8 +3247,10 @@ redirects :: proc(f: ^Fixture) {
 	if f.mode == "redirect-cross-auth" {
 		require(head.authorization == "Bearer owned-fixture", "initial authorization")
 	}
+	// Two 600 ms holds straddle the client's 1 s deadline, and the first
+	// leaves 400 ms for a slow machine to reach the second hop.
 	if f.mode == "redirect-deadline" {
-		time.sleep(150 * time.Millisecond)
+		time.sleep(600 * time.Millisecond)
 	}
 	if f.mode == "redirect-malformed" {
 		write_head(&first, 302, 16, fields)
@@ -3343,15 +3345,15 @@ redirects :: proc(f: ^Fixture) {
 		f.authorization_gone = true
 	}
 	if f.mode == "redirect-deadline" {
-		time.sleep(150 * time.Millisecond)
-		_ = write_all(
+		time.sleep(600 * time.Millisecond)
+		write_all(
 			&last,
 			bytes_of("HTTP/1.1 200 Fixture\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"),
 		)
 	} else {
 		write_head(&last, 200, 2, "X-Final: yes\r\nConnection: close\r\n")
 	}
-	_ = write_all(&last, bytes_of("ok"))
+	write_all(&last, bytes_of("ok"))
 	f.decoded = 2
 	f.wire = 2
 	f.body_sha_n = digest_bytes(bytes_of("ok"), f.body_sha[:])
@@ -3494,7 +3496,7 @@ emit_line :: proc(text: string) {
 		fail("stdout")
 	}
 	// os.write is unbuffered. flush is fsync, which a pipe rejects on Darwin.
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 emit_json :: proc(f: ^Fixture) {
@@ -3609,13 +3611,8 @@ parse_flags :: proc(mode, directory: ^string, size: ^int, encrypted, barrier: ^b
 	}
 }
 
-read_one :: proc(link: ^Link, dst: []u8) -> int {
-	n, _ := link_read(link, dst)
-	return n
-}
-
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	mode: string
 	directory: string
 	size: int
@@ -3686,7 +3683,7 @@ main :: proc() {
 		marker(&f, "allocation-ready")
 		wait_file(&f, "allocation-release")
 		write_head(&link, 200, 2, "X-Fault-Point: descriptors\r\nConnection: close\r\n")
-		_ = write_all(&link, bytes_of("ok"))
+		write_all(&link, bytes_of("ok"))
 		emit_json(&f)
 		return
 	}

@@ -133,8 +133,13 @@ peer_stop :: proc(peer: ^Peer) {
 	}
 
 	if peer.up {
-		_ = os.process_kill(peer.process)
-		_, _ = os.process_wait(peer.process)
+		kill_error := os.process_kill(peer.process)
+		_, wait_error := os.process_wait(peer.process)
+
+		if wait_error != nil {
+			fmt.eprintf("peer was not collected: kill %v, wait %v\n", kill_error, wait_error)
+		}
+
 		peer.up = false
 	}
 

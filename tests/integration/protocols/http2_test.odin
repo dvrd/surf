@@ -128,8 +128,8 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 	testing.expect(t, body_is(second.body, 70000, 'a'))
 	surf.response_destroy(&first)
 	surf.response_destroy(&second)
-	_ = surf.client_release(&c, echo)
-	_ = surf.client_release(&c, blob)
+	surf.client_release(&c, echo)
+	surf.client_release(&c, blob)
 	again, again_error := surf.client_execute(&c, {method = .GET, url = peer_url(peer, "/again")})
 	testing.expect_value(t, again_error.kind, .None)
 	testing.expect_value(t, string(again.body), "/again")
@@ -185,7 +185,7 @@ http2_deadline_cancellation_and_body_limit_keep_their_phases :: proc(t: ^testing
 	testing.expect_value(t, stall_error.phase, .Deadline)
 	testing.expect_value(t, stall_error.write_effect, .Unknown)
 	testing.expect(t, elapsed < 4 * time.Second)
-	_ = surf.client_destroy(&stall)
+	surf.client_destroy(&stall)
 	canceller: surf.Client
 
 	if !h2_client(t, &canceller, roots, 8 * time.Second) {
@@ -212,7 +212,7 @@ http2_deadline_cancellation_and_body_limit_keep_their_phases :: proc(t: ^testing
 	testing.expect_value(t, errors[0].phase, .Cancellation)
 	testing.expect_value(t, errors[0].write_effect, .Unknown)
 	testing.expect(t, time.tick_since(cancel_started) < 4 * time.Second)
-	_ = surf.client_release(&canceller, handle)
+	surf.client_release(&canceller, handle)
 	capped: surf.Client
 
 	if !h2_client(t, &capped, roots, 8 * time.Second, 64) {

@@ -152,7 +152,8 @@ upload_streams_fixed_chunks_from_the_source :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, strings.has_prefix(actual, "PUT /object HTTP/1.1\r\n"))
-	length, _ := loopback.content_length(actual[:end])
+	length, length_valid := loopback.content_length(actual[:end])
+	testing.expect(t, length_valid)
 	testing.expect_value(t, length, len(body))
 	testing.expect(t, actual[end + 4:] == string(body))
 }
@@ -390,16 +391,16 @@ upload_runtime_start :: proc(t: ^testing.T, u: ^Upload_Runtime) -> bool {
 }
 
 upload_runtime_stop :: proc(u: ^Upload_Runtime) {
-	_ = surf.client_close(&u.client)
+	surf.client_close(&u.client)
 
 	for !surf.client_quiescent(&u.client) {
 		time.sleep(2 * time.Millisecond)
 	}
 
-	_ = surf.client_destroy(&u.client)
+	surf.client_destroy(&u.client)
 	async.shutdown(&u.r)
-	_ = async.join(&u.r)
-	_ = async.destroy(&u.r)
+	async.join(&u.r)
+	async.destroy(&u.r)
 }
 
 upload_wait :: proc(
@@ -521,8 +522,8 @@ upload_deadline_bounds_the_wait_for_chunks :: proc(t: ^testing.T) {
 	late, done := upload_wait(&u.client, handle, 3 * time.Second)
 
 	if !testing.expect(t, done, "the deadline ends a request whose upload never arrives") {
-		_ = surf.client_cancel(&u.client, handle)
-		_, _ = upload_wait(&u.client, handle, 3 * time.Second)
+		surf.client_cancel(&u.client, handle)
+		upload_wait(&u.client, handle, 3 * time.Second)
 		return
 	}
 

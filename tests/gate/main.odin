@@ -53,6 +53,6 @@ usage :: proc() {
 
 fail :: proc(reason: string) {
 	fmt.eprintf("%s: %s\n", gate_label, reason)
-	_ = os.flush(os.stderr)
+	os.flush(os.stderr)
 	os.exit(1)
 }

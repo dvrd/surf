@@ -184,8 +184,8 @@ main :: proc() {
 	assert(string(response_a.body) == "A" && string(response_b.body) == "B")
 	surf.response_destroy(&response_a)
 	surf.response_destroy(&response_b)
-	freed, _ := budget.snapshot(scope)
-	assert(freed.used == (budget.Usage{}))
+	freed, freed_error := budget.snapshot(scope)
+	assert(freed_error == .None && freed.used == (budget.Usage{}))
 	budget.release_scope(&scope)
 	assert(
 		track.current_memory_allocated == 0 &&
@@ -361,8 +361,8 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	assert(async.destroy(&runtime).kind == .None)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == fd_before)
-	state, _ := budget.snapshot(scope)
-	assert(state.used == (budget.Usage{}))
+	state, state_error := budget.snapshot(scope)
+	assert(state_error == .None && state.used == (budget.Usage{}))
 	budget.release_scope(&scope)
 	assert(
 		track.current_memory_allocated == 0 &&

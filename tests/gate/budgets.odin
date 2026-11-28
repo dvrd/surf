@@ -48,7 +48,7 @@ Report :: struct {
 run_budgets :: proc() {
 	gate_label = "budgets"
 
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	compiler, shared, report_path, sanitizer := budgets_parse_args()
 	root := fmt.aprintf("/tmp/okami-budgets-%d", posix.getpid())
 	defer delete(root)
@@ -168,9 +168,9 @@ budgets_serve :: proc(peer: ^budgets_Peer) {
 
 budgets_handle :: proc(peer: ^budgets_Peer, fd: net.TCP_Socket) {
 	defer net.close(fd)
-	_ = net.set_option(fd, .TCP_Nodelay, true)
-	_ = net.set_option(fd, .Receive_Timeout, 4 * time.Second)
-	_ = net.set_option(fd, .Send_Timeout, 4 * time.Second)
+	net.set_option(fd, .TCP_Nodelay, true)
+	net.set_option(fd, .Receive_Timeout, 4 * time.Second)
+	net.set_option(fd, .Send_Timeout, 4 * time.Second)
 	conn := loopback.Conn {
 		fd = fd,
 	}

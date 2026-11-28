@@ -470,11 +470,11 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 		assert(async.cancel(&r, &task).kind == .None)
 	case "close_connect":
 		assert(async.close_connect(connecting).kind == .None)
-		_ = async.wake(&r, &task)
+		async.wake(&r, &task)
 	case "runtime_shutdown":
 		async.shutdown(&r)
 	case "release_success", "deadline", "later_finish", "earlier_finish":
-		_ = async.wake(&r, &task)
+		async.wake(&r, &task)
 	case:
 		panic("unknown mode")
 	}

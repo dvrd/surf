@@ -32,7 +32,7 @@ held_alpn: string
 alpn_buf: [32]u8
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	parse_flags()
 	ensure_dir()
 	if encrypted {
@@ -174,9 +174,12 @@ main :: proc() {
 		}
 	} else {
 		one: [1]u8
-		n, _ := read_some(&stream, one[:])
+		n, read_error := read_some(&stream, one[:])
 		if n != 0 {
 			fail("retired stream accepted B bytes")
+		}
+		if read_error == .Timeout {
+			fail("retired stream was not closed")
 		}
 	}
 	alpn := ""
@@ -232,7 +235,7 @@ run_progress :: proc(held: net.TCP_Socket) {
 		os.stdout,
 		`","requests":2,"held_body":true,"cheap_before_release":true,"named_requests":0}` + "\n",
 	)
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 serve_held :: proc(box: ^net.TCP_Socket) {
@@ -276,7 +279,7 @@ serve_held :: proc(box: ^net.TCP_Socket) {
 	if !wait_file("release", 10 * time.Second) {
 		fail("fixture coordination timeout")
 	}
-	_ = send(&stream, false, "ld")
+	send(&stream, false, "ld")
 }
 
 serve_cheap :: proc(box: ^net.TCP_Socket) {
@@ -287,9 +290,9 @@ serve_cheap :: proc(box: ^net.TCP_Socket) {
 		fail("cheap accept")
 	}
 	defer net.close(fd)
-	_ = net.set_option(fd, .TCP_Nodelay, true)
-	_ = net.set_option(fd, .Receive_Timeout, 12 * time.Second)
-	_ = net.set_option(fd, .Send_Timeout, 12 * time.Second)
+	net.set_option(fd, .TCP_Nodelay, true)
+	net.set_option(fd, .Receive_Timeout, 12 * time.Second)
+	net.set_option(fd, .Send_Timeout, 12 * time.Second)
 	stream := Stream {
 		fd = fd,
 	}
@@ -345,7 +348,7 @@ emit_result :: proc(
 		fmt.fprintf(os.stdout, "%d", int(conn.manual_seq[i]))
 	}
 	fmt.fprint(os.stdout, "]}\n")
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 read_request :: proc(stream: ^Stream, body_cap: int) -> (head: loopback.Head, ok: bool) {
@@ -426,9 +429,9 @@ write_raw :: proc(stream: ^Stream, text: string) -> bool {
 }
 
 arm :: proc(stream: ^Stream) {
-	_ = net.set_option(stream.fd, .TCP_Nodelay, true)
-	_ = net.set_option(stream.fd, .Send_Timeout, 12 * time.Second)
-	_ = net.set_option(stream.fd, .Receive_Timeout, 12 * time.Second)
+	net.set_option(stream.fd, .TCP_Nodelay, true)
+	net.set_option(stream.fd, .Send_Timeout, 12 * time.Second)
+	net.set_option(stream.fd, .Receive_Timeout, 12 * time.Second)
 }
 
 close_stream :: proc(stream: ^Stream) {
@@ -498,10 +501,10 @@ child :: proc(buf: []u8, name: string) -> string {
 }
 
 emit_line :: proc(text: string) {
-	_, _ = os.write(os.stdout, transmute([]u8)text)
+	os.write(os.stdout, transmute([]u8)text)
 	newline := [1]u8{'\n'}
-	_, _ = os.write(os.stdout, newline[:])
-	_ = os.flush(os.stdout)
+	os.write(os.stdout, newline[:])
+	os.flush(os.stdout)
 }
 
 write_escaped :: proc(text: string) {
@@ -509,9 +512,9 @@ write_escaped :: proc(text: string) {
 		c := text[i]
 		if c == '"' || c == '\\' {
 			pair := [2]u8{'\\', c}
-			_, _ = os.write(os.stdout, pair[:])
+			os.write(os.stdout, pair[:])
 		} else {
-			_, _ = os.write(os.stdout, transmute([]u8)text[i:i + 1])
+			os.write(os.stdout, transmute([]u8)text[i:i + 1])
 		}
 	}
 }

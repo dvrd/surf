@@ -25,27 +25,34 @@ budget_begin :: proc(
 		if coverage != (async.Budget_Scope{}) {
 			return {}, {}, budget_error(.Invalid_Config)
 		}
+
 		return {}, backing, {}
 	}
+
 	if coverage != (async.Budget_Scope{}) && !async.budget_covers(coverage, scope) {
 		return {}, {}, budget_error(.Invalid_Config)
 	}
+
 	managed_scope, managed := async.budget_allocator_scope(backing)
 	if managed && !async.budget_covers(managed_scope, scope) {
 		reason: async.Budget_Error = .Invalid_Config
 		if !async.budget_same_root(managed_scope, scope) {
 			reason = .Foreign_Root
 		}
+
 		return {}, {}, budget_error(reason)
 	}
+
 	if !managed && coverage == (async.Budget_Scope{}) && .Free not_in mem.query_features(backing) {
 		return {}, {}, budget_error(.Invalid_Config)
 	}
+
 	ctx: Budget_Context
 	lease, admission := async.budget_reserve(scope, {streams = 1})
 	if admission != .None {
 		return {}, {}, budget_error(admission)
 	}
+
 	ctx.stream = lease
 	allocator := backing
 	failure: HTTP_Error
@@ -57,6 +64,7 @@ budget_begin :: proc(
 			allocator = async.budget_allocator(ctx.binding)
 		}
 	}
+
 	if failure.kind == .None && coverage != (async.Budget_Scope{}) {
 		retained, error := async.budget_retain_scope(coverage)
 		if error != .None {
@@ -65,10 +73,12 @@ budget_begin :: proc(
 			ctx.coverage = retained
 		}
 	}
+
 	if failure.kind != .None {
 		budget_cleanup(&ctx)
 		return {}, {}, failure
 	}
+
 	return ctx, allocator, {}
 }
 
@@ -94,6 +104,7 @@ budget_allocator_error :: proc(error: async.Budget_Allocator_Error) -> HTTP_Erro
 	if error.kind == .None {
 		return {}
 	}
+
 	result := budget_error(error.budget)
 	result.allocation = error.allocation
 
@@ -125,6 +136,7 @@ budget_cleanup :: proc(ctx: ^Budget_Context) {
 	if old.temporary_initialized {
 		mem.dynamic_arena_destroy(&old.temporary)
 	}
+
 	async.budget_binding_release(&old.binding)
 	async.budget_release_scope(&old.coverage)
 	async.budget_release(&old.stream)

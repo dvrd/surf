@@ -105,7 +105,8 @@ url :: proc(server: ^Server, path: string) -> string {
 main :: proc() {
 	listener, listened := net.listen_tcp(net.Endpoint{address = net.IP4_Loopback, port = 0})
 	assert(listened == nil)
-	bound, _ := net.bound_endpoint(listener)
+	bound, bound_error := net.bound_endpoint(listener)
+	assert(bound_error == nil)
 	server := Server {
 		listener = listener,
 		port     = bound.port,

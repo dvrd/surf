@@ -123,7 +123,7 @@ dns_open: bool
 dns_mu: sync.Mutex
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	parse_flags()
 	if err := os.make_directory_all(directory, DIR_PERM); err != nil && err != .Exist {
 		fail("directory")
@@ -302,7 +302,7 @@ serve :: proc(job: ^Job) {
 	   net.set_option(job.fd, .Receive_Timeout, DEADLINE) != nil {
 		fail("deadline")
 	}
-	_ = net.set_option(job.fd, .TCP_Nodelay, true)
+	net.set_option(job.fd, .TCP_Nodelay, true)
 	conn := loopback.Conn {
 		fd = job.fd,
 	}
@@ -356,7 +356,9 @@ serve :: proc(job: ^Job) {
 	target := redirect_target(target_buf[:], order, string(req.target[:req.target_n]))
 	final := strings.has_prefix(string(req.route[:req.route_n]), "/final")
 	if mode == "cutoff" {
-		time.sleep(80 * time.Millisecond)
+		// Three hops outlast the client's 800 ms cutoff, and the first one
+		// leaves 500 ms for a slow machine to set up and receive it.
+		time.sleep(300 * time.Millisecond)
 		final = order >= 3
 		target = fmt.bprintf(target_buf[:], "/hop/%d", order)
 	}
@@ -843,7 +845,7 @@ child :: proc(buf: []u8, name: string) -> string {
 emit_line :: proc(text: string) {
 	stdout_write(text)
 	stdout_write("\n")
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 emit_json :: proc() {
@@ -861,7 +863,7 @@ emit_json :: proc() {
 	stdout_write(",\"warmups\":")
 	emit_events(warmups[:], warmup_n)
 	stdout_write("}\n")
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 }
 
 emit_names :: proc() {
@@ -1063,7 +1065,7 @@ stdout_write :: proc(text: string) {
 	if len(text) == 0 {
 		return
 	}
-	_, _ = os.write(os.stdout, transmute([]u8)text)
+	os.write(os.stdout, transmute([]u8)text)
 }
 
 write_escaped :: proc(text: string) {
@@ -1072,7 +1074,7 @@ write_escaped :: proc(text: string) {
 		switch c {
 		case '"', '\\':
 			pair := [2]u8{'\\', c}
-			_, _ = os.write(os.stdout, pair[:])
+			os.write(os.stdout, pair[:])
 		case '\n':
 			stdout_write("\\n")
 		case '\r':
@@ -1088,9 +1090,9 @@ write_escaped :: proc(text: string) {
 		case:
 			if c < 0x20 {
 				hex := [6]u8{'\\', 'u', '0', '0', HEX[c >> 4], HEX[c & 0x0f]}
-				_, _ = os.write(os.stdout, hex[:])
+				os.write(os.stdout, hex[:])
 			} else {
-				_, _ = os.write(os.stdout, transmute([]u8)text[i:i + 1])
+				os.write(os.stdout, transmute([]u8)text[i:i + 1])
 			}
 		}
 	}

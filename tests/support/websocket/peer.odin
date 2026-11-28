@@ -14,7 +14,7 @@ import "core:sys/posix"
 import "core:time"
 
 main :: proc() {
-	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
+	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	if !loopback.load_identity() {
 		fmt.eprintf("identity\n")
 		os.exit(1)
@@ -33,7 +33,7 @@ main :: proc() {
 		os.exit(1)
 	}
 	fmt.println(endpoint.port)
-	_ = os.flush(os.stdout)
+	os.flush(os.stdout)
 
 	// Echo by endpoint, wrong host, echo by name, platform roots.
 	for i in 0 ..< 4 {
@@ -48,8 +48,8 @@ main :: proc() {
 
 handle :: proc(fd: net.TCP_Socket, echo: bool) {
 	defer net.close(fd)
-	_ = net.set_option(fd, .TCP_Nodelay, true)
-	_ = net.set_option(fd, .Send_Timeout, 15 * time.Second)
+	net.set_option(fd, .TCP_Nodelay, true)
+	net.set_option(fd, .Send_Timeout, 15 * time.Second)
 	loopback.set_recv_timeout(fd, 15 * time.Second)
 	conn := loopback.Conn {
 		fd = fd,
@@ -154,7 +154,9 @@ accept_key :: proc(key: string) -> string {
 	sha1.update(&ctx, raw[:n])
 	digest: [sha1.DIGEST_SIZE]u8
 	sha1.final(&ctx, digest[:])
-	encoded, _ := base64.encode(digest[:])
+	encoded, encode_error := base64.encode(digest[:])
+	assert(encode_error == nil)
+
 	return encoded
 }
 

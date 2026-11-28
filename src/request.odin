@@ -90,6 +90,8 @@ Slot :: struct {
 	chunks:         [dynamic]async.Owned_Chunk,
 	received:       u64,
 	stream_end:     bool,
+	// True while s.completions holds this slot's entry.
+	in_completions: bool,
 }
 
 // Drives one request as far as it can go now.
@@ -126,7 +128,10 @@ request_step :: proc(s: ^Client_State, slot: ^Slot) -> (yield: bool) {
 		}
 	}
 
-	return false
+	yield = s.step_yield
+	s.step_yield = false
+
+	return yield
 }
 
 request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
@@ -398,7 +403,7 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 
 	if s.config.alt_svc != nil && slot.parsed.secure {
 		if value, found := header_find(head.headers, "Alt-Svc"); found {
-			_ = alt_svc_note(
+			alt_svc_note(
 				s.config.alt_svc,
 				slot.parsed.host,
 				value,
@@ -475,7 +480,7 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	limit := effective_body_limit(s.config)
 
-	for {
+	for _ in 0 ..< CLIENT_BODY_STEP_LIMIT {
 		n, error := async.client_exchange_read(&slot.x, s.read_buffer[:])
 
 		#partial switch error.kind {
@@ -507,9 +512,14 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 			return false
 		}
 	}
+
+	s.step_yield = true
+
+	return false
 }
 
 request_complete :: proc(s: ^Client_State, slot: ^Slot) {
+	assert(slot.phase == .Active)
 	request_exchange_end(s, slot)
 	slot.response.body = slot.response.body_storage[:]
 	slot.error = {}
@@ -523,6 +533,8 @@ request_exchange_fail :: proc(s: ^Client_State, slot: ^Slot, error: async.Error)
 }
 
 request_fail :: proc(s: ^Client_State, slot: ^Slot, error: HTTP_Error) {
+	assert(slot.phase == .Active)
+	assert(error.kind != .None)
 	failure := error
 	effect := failure.write_effect
 
@@ -556,8 +568,13 @@ request_finish :: proc(s: ^Client_State, slot: ^Slot) {
 		return
 	}
 
+	assert(slot.phase == .Done && !slot.in_completions)
+	// client_init reserved one entry per slot, and slot_clear takes a slot's
+	// entry out again, so this never allocates.
+	assert(len(s.completions) < cap(s.completions))
 	index := u32(slot_index(s, slot))
 	append(&s.completions, index)
+	slot.in_completions = true
 	s.notify_pending = true
 	slot_signal(s, slot)
 }
@@ -570,6 +587,7 @@ request_exchange_end :: proc(s: ^Client_State, slot: ^Slot) {
 	async.client_exchange_destroy(&slot.x)
 	slot.x_live = false
 	origin := slot.origin
+	assert(origin != nil && origin.active > 0)
 	slot.origin = nil
 	origin.active -= 1
 
@@ -587,7 +605,12 @@ slot_signal :: proc(s: ^Client_State, slot: ^Slot) {
 }
 
 slot_index :: proc(s: ^Client_State, slot: ^Slot) -> int {
-	return int((uintptr(slot) - uintptr(raw_data(s.slots))) / size_of(Slot))
+	offset := uintptr(slot) - uintptr(raw_data(s.slots))
+	assert(uintptr(slot) >= uintptr(raw_data(s.slots)) && offset % size_of(Slot) == 0)
+	index := int(offset / size_of(Slot))
+	assert(index < len(s.slots))
+
+	return index
 }
 
 upload_queue_clear :: proc(slot: ^Slot) {
@@ -603,6 +626,18 @@ upload_queue_clear :: proc(slot: ^Slot) {
 slot_clear :: proc(s: ^Client_State, slot: ^Slot) {
 	if slot.x_live {
 		request_exchange_end(s, slot)
+	}
+
+	// A request released before client_poll reported it still has its entry.
+	if slot.in_completions {
+		index := u32(slot_index(s, slot))
+
+		for queued, at in s.completions {
+			if queued == index {
+				ordered_remove(&s.completions, at)
+				break
+			}
+		}
 	}
 
 	upload_queue_clear(slot)
