@@ -182,7 +182,13 @@ take :: proc(s: ^State, h: surf.Request_Handle, id: int) {
 		return
 	}
 
-	assert(error.kind == .None || error.kind == .Request_Error && s.shutdown)
+	taken := error.kind == .None || error.kind == .Request_Error && s.shutdown
+
+	if !taken {
+		fmt.eprintf("take %d: %v shutdown=%v\n", id, error, s.shutdown)
+	}
+
+	assert(taken)
 	assert(surf.client_release(&s.client, h).kind == .None)
 	finish(s, id, &response, error.http)
 }
