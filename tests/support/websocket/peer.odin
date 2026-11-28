@@ -154,7 +154,9 @@ accept_key :: proc(key: string) -> string {
 	sha1.update(&ctx, raw[:n])
 	digest: [sha1.DIGEST_SIZE]u8
 	sha1.final(&ctx, digest[:])
-	encoded, _ := base64.encode(digest[:])
+	encoded, encode_error := base64.encode(digest[:])
+	assert(encode_error == nil)
+
 	return encoded
 }
 

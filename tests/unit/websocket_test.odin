@@ -126,7 +126,8 @@ websocket_open_rejects_bad_requests_synchronously :: proc(t: ^testing.T) {
 	}
 	defer net.close(listener)
 
-	endpoint, _ := net.bound_endpoint(listener)
+	endpoint, bound_error := net.bound_endpoint(listener)
+	testing.expect(t, bound_error == nil)
 	url := fmt.tprintf("wss://127.0.0.1:%d/ws", endpoint.port)
 	done: int
 	op := WebSocket_Op {
@@ -764,7 +765,8 @@ ws_on_open :: proc(op: ^WebSocket_Op) {
 	}
 
 	handle := ws_handle(h)
-	name, _ := client_websocket_subprotocol(&h.client, handle, h.subprotocol[:])
+	name, named := client_websocket_subprotocol(&h.client, handle, h.subprotocol[:])
+	assert(named.kind == .None)
 	h.subprotocol_n = len(name)
 
 	switch h.peer.mode {
@@ -1097,7 +1099,8 @@ ws_peer_accept :: proc(key: string, dst: []u8) -> string {
 	sha1.update(&ctx, transmute([]u8)string("258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
 	digest: [sha1.DIGEST_SIZE]u8
 	sha1.final(&ctx, digest[:])
-	encoded, _ := base64.encode(digest[:], allocator = context.temp_allocator)
+	encoded, encode_error := base64.encode(digest[:], allocator = context.temp_allocator)
+	assert(encode_error == nil)
 
 	return string(dst[:copy(dst, encoded)])
 }

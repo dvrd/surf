@@ -58,7 +58,8 @@ shared_port :: proc() -> int {
 			continue
 		}
 
-		endpoint, _ := net.bound_endpoint(listener)
+		endpoint, bound_error := net.bound_endpoint(listener)
+		assert(bound_error == nil)
 		udp, error := net.make_bound_udp_socket(net.IP4_Loopback, endpoint.port)
 		net.close(listener)
 

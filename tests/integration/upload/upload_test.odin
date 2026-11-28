@@ -152,7 +152,8 @@ upload_streams_fixed_chunks_from_the_source :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, strings.has_prefix(actual, "PUT /object HTTP/1.1\r\n"))
-	length, _ := loopback.content_length(actual[:end])
+	length, has_length := loopback.content_length(actual[:end])
+	testing.expect(t, has_length)
 	testing.expect_value(t, length, len(body))
 	testing.expect(t, actual[end + 4:] == string(body))
 }

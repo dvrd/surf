@@ -1013,7 +1013,9 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 // The session ended: every pending operation completes with how it ended. A
 // close completes cleanly after our Close or after the peer's answered it.
 websocket_finish :: proc(s: ^Client_State, slot: ^WebSocket_Slot) {
-	closed, _ := async.ws_session_closed(&slot.ws)
+	// Called only once the session has ended, on its own task.
+	closed, ended_session := async.ws_session_closed(&slot.ws)
+	assert(ended_session)
 	async.ws_session_destroy(&slot.ws)
 	ended := WebSocket_Result {
 		error = websocket_end_error(closed),
