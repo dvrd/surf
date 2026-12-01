@@ -5,6 +5,7 @@ import rt "base:runtime"
 import "core:crypto/legacy/sha1"
 import "core:encoding/base64"
 import "core:fmt"
+import "core:mem"
 import "core:net"
 import "core:os"
 import "core:strconv"
@@ -2087,4 +2088,182 @@ websocket_stalled_message_times_out_and_idle_session_stays_open :: proc(t: ^test
 	testing.expect_value(t, idle.read_error.kind, WebSocket_Error_Kind.Closed)
 	testing.expect_value(t, idle.close_error.kind, WebSocket_Error_Kind.None)
 	testing.expect(t, idle.clean)
+}
+
+@(test)
+websocket_http_url_accepts_only_a_websocket_scheme :: proc(t: ^testing.T) {
+	rest, secure, ok := websocket_http_url("wss://example.com/chat")
+	testing.expect(t, ok && secure && rest == "example.com/chat")
+	rest, secure, ok = websocket_http_url("ws://example.com/")
+	testing.expect(t, ok && !secure && rest == "example.com/")
+	rest, secure, ok = websocket_http_url("WS://example.com/")
+	testing.expect(t, ok && !secure && rest == "example.com/")
+	rest, secure, ok = websocket_http_url("WSS://h/")
+	testing.expect(t, ok && secure && rest == "h/")
+
+	_, _, ok = websocket_http_url("ws://")
+	testing.expect(t, !ok)
+	_, _, ok = websocket_http_url("wss://")
+	testing.expect(t, !ok)
+	_, _, ok = websocket_http_url("http://example.com/")
+	testing.expect(t, !ok)
+	_, _, ok = websocket_http_url("https://example.com/")
+	testing.expect(t, !ok)
+}
+
+@(test)
+websocket_options_valid_allows_ping_off_and_refuses_a_negative_bound :: proc(t: ^testing.T) {
+	testing.expect(t, websocket_options_valid({}))
+	testing.expect(t, websocket_options_valid({ping_interval = WEBSOCKET_PING_OFF}))
+	testing.expect(t, !websocket_options_valid({handshake_timeout = -time.Second}))
+	testing.expect(t, !websocket_options_valid({handshake_timeout = WEBSOCKET_PING_OFF}))
+	testing.expect(t, !websocket_options_valid({max_message_size = -1}))
+	testing.expect(t, !websocket_options_valid({ping_interval = -time.Second}))
+}
+
+@(test)
+websocket_message_kind_round_trips :: proc(t: ^testing.T) {
+	for kind in WebSocket_Message_Kind {
+		testing.expect_value(t, websocket_message_kind(websocket_message_async(kind)), kind)
+	}
+
+	for kind in async.WS_Message_Kind {
+		testing.expect_value(t, websocket_message_async(websocket_message_kind(kind)), kind)
+	}
+}
+
+@(test)
+websocket_close_keeps_the_reason_code_and_clean_flag :: proc(t: ^testing.T) {
+	for reason in async.WS_Close_Reason {
+		mapped := websocket_close({reason = reason, clean = true, code = 1000, peer_code = 1001})
+		testing.expect(t, mapped.clean)
+		testing.expect_value(t, mapped.code, u16(1000))
+		testing.expect_value(t, mapped.peer_code, u16(1001))
+
+		switch reason {
+		case .None:
+			testing.expect_value(t, mapped.reason, .None)
+		case .Refused:
+			testing.expect_value(t, mapped.reason, .Refused)
+		case .Peer_Close:
+			testing.expect_value(t, mapped.reason, .Peer_Close)
+		case .Local_Close:
+			testing.expect_value(t, mapped.reason, .Local_Close)
+		case .Protocol_Error:
+			testing.expect_value(t, mapped.reason, .Protocol_Error)
+		case .Invalid_Data:
+			testing.expect_value(t, mapped.reason, .Invalid_Data)
+		case .Too_Big:
+			testing.expect_value(t, mapped.reason, .Too_Big)
+		case .Timeout:
+			testing.expect_value(t, mapped.reason, .Timeout)
+		case .Transport:
+			testing.expect_value(t, mapped.reason, .Transport)
+		case .Cancelled:
+			testing.expect_value(t, mapped.reason, .Cancelled)
+		}
+	}
+}
+
+@(test)
+websocket_end_error_prefers_the_carried_error :: proc(t: ^testing.T) {
+	carried := websocket_end_error({reason = .Peer_Close, error = net.Dial_Error.Refused})
+	testing.expect(t, carried == net.Dial_Error.Refused)
+	testing.expect(t, websocket_end_error({reason = .Peer_Close}) == .EOF)
+	testing.expect(t, websocket_end_error({reason = .Refused}) == .Policy_Refused)
+	testing.expect(t, websocket_end_error({reason = .Protocol_Error}) == net.Connection_Error.Protocol_Failed)
+	testing.expect(t, websocket_end_error({reason = .Invalid_Data}) == net.Connection_Error.Protocol_Failed)
+	testing.expect(t, websocket_end_error({reason = .Too_Big}) == async.General_Error.Capacity)
+	testing.expect(t, websocket_end_error({reason = .Timeout}) == .Deadline_Exceeded)
+	testing.expect(t, websocket_end_error({reason = .Cancelled}) == .Host_Cancelled)
+	testing.expect(t, websocket_end_error({reason = .None}) == .Handle_Closed)
+	testing.expect(t, websocket_end_error({reason = .Local_Close}) == .Handle_Closed)
+	testing.expect(t, websocket_end_error({reason = .Transport}) == .Handle_Closed)
+}
+
+@(test)
+websocket_error_names_the_cause :: proc(t: ^testing.T) {
+	testing.expect_value(t, websocket_error({}).kind, .None)
+
+	invalid := websocket_error({error = async.General_Error.Invalid_Config})
+	testing.expect_value(t, invalid.kind, .Invalid_Config)
+
+	tls := websocket_error({
+		error   = async.General_Error.Invalid_Config,
+		failure = async.TLS_General_Error.Invalid_Config,
+	})
+	testing.expect_value(t, tls.kind, .TLS_Failed)
+	testing.expect_value(t, tls.tls_error, .Invalid_Config)
+
+	testing.expect_value(t, websocket_error({error = .Host_Cancelled}).kind, .Cancelled)
+	testing.expect_value(t, websocket_error({error = .Stopping}).kind, .Cancelled)
+	testing.expect_value(t, websocket_error({error = .Handle_Closed}).kind, .Closed)
+	testing.expect_value(t, websocket_error({error = .EOF}).kind, .Peer_Closed)
+	testing.expect_value(t, websocket_error({error = .Deadline_Exceeded}).kind, .Timeout)
+	testing.expect_value(t, websocket_error({error = .Policy_Refused}).kind, .Address_Rejected)
+	testing.expect_value(t, websocket_error({error = .Policy_Refused, status = 401}).kind, .Refused)
+	testing.expect_value(
+		t,
+		websocket_error({error = .Policy_Refused, failure = async.WS_Upgrade_Error.Missing_Accept}).kind,
+		.Refused,
+	)
+	testing.expect_value(t, websocket_error({error = async.General_Error.Capacity}).kind, .Message_Oversized)
+
+	allocation := websocket_error({error = mem.Allocator_Error.Out_Of_Memory})
+	testing.expect_value(t, allocation.kind, .Allocation_Failed)
+	testing.expect_value(t, allocation.allocation, .Out_Of_Memory)
+
+	dialed := websocket_error({error = net.Dial_Error.Refused})
+	testing.expect_value(t, dialed.kind, .Dial_Failed)
+	testing.expect(t, dialed.network == net.Dial_Error.Refused)
+
+	resolved := websocket_error({error = net.Resolve_Error.Unable_To_Resolve})
+	testing.expect_value(t, resolved.kind, .Resolve_Failed)
+
+	upgraded := websocket_error({error = async.WS_Upgrade_Error.Invalid_Accept})
+	testing.expect_value(t, upgraded.kind, .Protocol_Failed)
+	testing.expect_value(t, upgraded.upgrade, .Invalid_Accept)
+
+	kept := websocket_error({kind = .Destination_Undersized, error = .EOF})
+	testing.expect_value(t, kept.kind, .Destination_Undersized)
+}
+
+@(test)
+websocket_upgrade_failure_names_each_handshake_cause :: proc(t: ^testing.T) {
+	for error in async.WS_Upgrade_Error {
+		got := websocket_upgrade_failure(error)
+
+		switch error {
+		case .None:
+			testing.expect_value(t, got, .None)
+		case .Invalid_Status:
+			testing.expect_value(t, got, .Invalid_Status)
+		case .Malformed_Header:
+			testing.expect_value(t, got, .Malformed_Header)
+		case .Header_Incomplete:
+			testing.expect_value(t, got, .Header_Incomplete)
+		case .Header_Oversized:
+			testing.expect_value(t, got, .Header_Oversized)
+		case .Missing_Upgrade:
+			testing.expect_value(t, got, .Missing_Upgrade)
+		case .Missing_Connection:
+			testing.expect_value(t, got, .Missing_Connection)
+		case .Missing_Accept:
+			testing.expect_value(t, got, .Missing_Accept)
+		case .Invalid_Accept:
+			testing.expect_value(t, got, .Invalid_Accept)
+		case .Duplicate_Accept:
+			testing.expect_value(t, got, .Duplicate_Accept)
+		case .Unoffered_Subprotocol:
+			testing.expect_value(t, got, .Unoffered_Subprotocol)
+		case .Unsupported_Extensions:
+			testing.expect_value(t, got, .Unsupported_Extensions)
+		case .Invalid_Host, .Invalid_Target, .Invalid_Origin, .Invalid_Subprotocol,
+		     .Duplicate_Subprotocol, .Destination_Undersized, .Overlapping_Buffers, .Invalid_Method,
+		     .Invalid_HTTP_Version, .Missing_Host, .Duplicate_Host, .Missing_Key, .Invalid_Key,
+		     .Duplicate_Key, .Missing_Version, .Duplicate_Version, .Unsupported_Version,
+		     .Duplicate_Origin, .Invalid_Protocol, .Unexpected_Field, .Too_Many_Subprotocols:
+			testing.expect_value(t, got, .Invalid_Request)
+		}
+	}
 }

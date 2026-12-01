@@ -47,7 +47,7 @@ redirect_next :: proc(
 	}
 
 	new_parsed, parse_err := async.http_url_parse(new_url)
-	if parse_err != nil {
+	if parse_err != nil || async.http_url_is_websocket(new_parsed) {
 		delete(new_url, allocator)
 		return "", {kind = .Invalid_Redirect}
 	}
@@ -127,8 +127,19 @@ redirect_url :: proc(
 		return "", {kind = .Invalid_Redirect}
 	}
 
+	// A fragment is not sent on the next request (RFC 9110). The URL parser
+	// rejects '#', so drop it before resolving.
+	reference := location
+	if hash := strings.index_byte(reference, '#'); hash >= 0 {
+		reference = reference[:hash]
+	}
+
+	if len(reference) == 0 {
+		return "", {kind = .Invalid_Redirect}
+	}
+
 	parts: [5]string
-	count := redirect_parts(base, location, &parts)
+	count := redirect_parts(base, reference, &parts)
 
 	size := 0
 	for p in parts[:count] {

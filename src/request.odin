@@ -136,7 +136,8 @@ request_step :: proc(s: ^Client_State, slot: ^Slot) -> (yield: bool) {
 
 request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	u, parse := async.http_url_parse(slot.url)
-	if parse != nil {
+	// Refuse before origin_get. A WebSocket URL parses, and origin_get would dial it.
+	if parse != nil || async.http_url_is_websocket(u) {
 		request_fail(
 			s,
 			slot,
@@ -191,7 +192,7 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		length,
 		slot.deadline,
 	); begun != nil {
-		request_fail(s, slot, begin_error(begun))
+		request_fail(s, slot, begin_error(slot, begun))
 		return false
 	}
 
@@ -706,9 +707,20 @@ header_find :: proc(headers: []async.HTTP_Header, name: string) -> (string, bool
 
 // ---- errors ----
 
-begin_error :: proc(error: async.Error) -> HTTP_Error {
+begin_error :: proc(slot: ^Slot, error: async.Error) -> HTTP_Error {
 	if error == async.General_Error.Invalid_Config {
-		return {kind = .Invalid_URL, phase = .Configuration, write_effect = .Not_Sent}
+		// The exchange keeps the URL's HTTP error. A deadline or a body the
+		// exchange refuses has no HTTP error and stays Invalid_Config.
+		failure := async.client_exchange_failure(&slot.x)
+		if http, ok := failure.(async.HTTP_Error); ok && http != .None {
+			return {
+				kind = http_error_kind(http),
+				phase = .Configuration,
+				write_effect = .Not_Sent,
+			}
+		}
+
+		return {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}
 	}
 
 	if error == .Unsupported_Operation {

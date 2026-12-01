@@ -603,7 +603,8 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 	}
 
 	u, parse := async.http_url_parse(request.url)
-	if parse != nil {
+	// http_url_parse accepts a WebSocket URL. It is not an HTTP request.
+	if parse != nil || async.http_url_is_websocket(u) {
 		return refuse(.Invalid_URL)
 	}
 
