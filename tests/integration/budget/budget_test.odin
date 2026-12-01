@@ -8,7 +8,6 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import "shared:async"
-import "shared:async/http/exchange"
 import "shared:surf"
 
 budget_usage :: proc(scope: async.Budget_Scope) -> async.Budget_Snapshot {
@@ -158,7 +157,7 @@ stream_exhaustion_and_foreign_allocator_reject_before_any_write :: proc(t: ^test
 	testing.expect_value(t, loopback.server_accepts(&peer.server), 0)
 	async.budget_release(&lease)
 	binding, created := async.budget_binding_create(other)
-	assert(created.kind == .None)
+	assert(created == nil)
 	defer async.budget_binding_release(&binding)
 	_, mismatch := budget_fetch(&peer, async.budget_allocator(binding), root)
 	testing.expect_value(t, mismatch.budget, .Foreign_Root)
@@ -192,7 +191,7 @@ covered_arena_is_not_double_wrapped_and_retains_actual_backing_until_arena_destr
 		a,
 		{backing = allocator, metadata_allocator = allocator},
 	)
-	assert(created.kind == .None)
+	assert(created == nil)
 	managed := async.budget_allocator(binding)
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(
@@ -257,7 +256,7 @@ surf_body_bytes_round_trip_through_the_async_http_exchange :: proc(t: ^testing.T
 	assert(known)
 	surf.response_destroy(&response)
 	moved, copy_error := async.owned_copy_bounded(chunk.data, len(chunk.data), allocator)
-	assert(copy_error.kind == .None)
+	assert(copy_error == nil)
 	http_root, http_root_error := async.budget_create_root({bytes = 65536, streams = 1}, allocator)
 	assert(http_root_error == .None)
 	http_scope, http_scope_error := async.budget_create_child(
@@ -266,16 +265,16 @@ surf_body_bytes_round_trip_through_the_async_http_exchange :: proc(t: ^testing.T
 	)
 	assert(http_scope_error == .None)
 	ex: async.Exchange_Body
-	assert(async.exchange_init(&ex, .GET, {scope = http_scope}, allocator).kind == .None)
-	assert(async.exchange_respond(&ex, {status = 200, content_length = 4}).kind == .None)
+	assert(async.exchange_init(&ex, .GET, {scope = http_scope}, allocator) == nil)
+	assert(async.exchange_respond(&ex, {status = 200, content_length = 4}) == nil)
 	assert(async.exchange_submit(&ex, &moved) == .Accepted)
 	testing.expect(t, moved.allocator.procedure == nil && moved.data == nil)
-	bytes, available := exchange.body(&ex)
+	bytes, available := async.exchange_body(&ex)
 	assert(available)
 	testing.expect_value(t, string(bytes), "body")
-	assert(async.exchange_finish(&ex).kind == .None)
-	assert(exchange.release_body(&ex))
-	assert(exchange.complete(&ex).kind == .None)
+	assert(async.exchange_finish(&ex) == nil)
+	assert(async.exchange_release_body(&ex))
+	assert(async.exchange_complete(&ex) == nil)
 	async.exchange_destroy(&ex)
 	async.budget_release_scope(&http_scope)
 	async.budget_release_scope(&http_root)

@@ -46,13 +46,13 @@ Slot :: struct {
 	cancel:         bool,
 	// url, header strings and body of the submitted request.
 	storage:        []u8,
-	method:         async.Http_Method,
-	headers:        []async.Http_Header,
+	method:         async.HTTP_Method,
+	headers:        []async.HTTP_Header,
 	body:           []u8,
 	// The current hop's URL: in storage, or owned after a redirect.
 	url:            string,
 	url_owned:      bool,
-	request:        async.Http_Request,
+	request:        async.HTTP_Request,
 	deadline:       async.Deadline,
 	upload:         Upload_Kind,
 	upload_length:  i64,
@@ -73,7 +73,7 @@ Slot :: struct {
 	x:              async.Client_Exchange,
 	x_live:         bool,
 	origin:         ^Origin,
-	parsed:         async.Http_URL,
+	parsed:         async.HTTP_URL,
 	redirects:      int,
 	decode:         bit_set[async.Coding],
 	last_status:    int,
@@ -136,7 +136,7 @@ request_step :: proc(s: ^Client_State, slot: ^Slot) -> (yield: bool) {
 
 request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	u, parse := async.http_url_parse(slot.url)
-	if parse.kind != .None {
+	if parse != nil {
 		request_fail(
 			s,
 			slot,
@@ -154,7 +154,7 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	if waiting {
 		slot.stage = .Queued
 
-		if async.sleep_until_earlier(s.runtime, slot.deadline).kind == .None {
+		if async.sleep_until_earlier(s.runtime, slot.deadline) == nil {
 			request_fail(
 				s,
 				slot,
@@ -190,7 +190,7 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		&slot.request,
 		length,
 		slot.deadline,
-	); begun.kind != .None {
+	); begun != nil {
 		request_fail(s, slot, begin_error(begun))
 		return false
 	}
@@ -231,17 +231,17 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		}
 
 		n, error := async.client_exchange_write(&slot.x, data)
-		if error.kind == .Pending {
+		if error == .Pending {
 			request_stage_update(slot)
 
-			if async.sleep_until_earlier(s.runtime, slot.deadline).kind == .None {
+			if async.sleep_until_earlier(s.runtime, slot.deadline) == nil {
 				request_fail(s, slot, {kind = .Deadline_Failed, phase = .Deadline})
 			}
 
 			return false
 		}
 
-		if error.kind != .None {
+		if error != nil {
 			return request_write_failed(s, slot, error)
 		}
 
@@ -252,12 +252,12 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 
 	if !slot.finished {
 		error := async.client_exchange_finish(&slot.x)
-		if error.kind == .Pending {
+		if error == .Pending {
 			request_stage_update(slot)
 			return false
 		}
 
-		if error.kind != .None {
+		if error != nil {
 			return request_write_failed(s, slot, error)
 		}
 
@@ -278,7 +278,7 @@ upload_interrupted :: proc(s: ^Client_State, slot: ^Slot) -> (stop: bool, advanc
 		return true, false
 	}
 
-	if _, error := async.client_exchange_head(&slot.x); error.kind == .None {
+	if _, error := async.client_exchange_head(&slot.x); error == nil {
 		slot.stage = .Reading
 		slot.step = .Head
 		return true, true
@@ -326,7 +326,7 @@ upload_data :: proc(s: ^Client_State, slot: ^Slot, total: i64) -> (data: []u8, r
 					error = .Unexpected_EOF
 				}
 				request_fail(s, slot, {kind = .IO_Failed, phase = .Write, source_io = error})
-			} else if async.sleep_until_earlier(s.runtime, slot.deadline).kind == .None {
+			} else if async.sleep_until_earlier(s.runtime, slot.deadline) == nil {
 				request_fail(s, slot, {kind = .Deadline_Failed, phase = .Deadline})
 			}
 			return nil, false
@@ -362,7 +362,7 @@ upload_advance :: proc(slot: ^Slot, n: int) {
 
 // An HTTP/1.1 server that answers early stops the upload: read its response.
 request_write_failed :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> bool {
-	if error.kind == .Peer_Closed {
+	if error == .EOF {
 		slot.stage = .Reading
 		slot.step = .Head
 		return true
@@ -383,11 +383,11 @@ request_stage_update :: proc(slot: ^Slot) {
 
 request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	head, error := async.client_exchange_head(&slot.x)
-	if error.kind == .Pending {
+	if error == .Pending {
 		return false
 	}
 
-	if error.kind != .None {
+	if error != nil {
 		request_exchange_fail(s, slot, error)
 		return false
 	}
@@ -483,8 +483,7 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	for _ in 0 ..< CLIENT_BODY_STEP_LIMIT {
 		n, error := async.client_exchange_read(&slot.x, s.read_buffer[:])
 
-		#partial switch error.kind {
-		case .None:
+		if error == nil {
 			if len(slot.response.body_storage) + n > limit {
 				request_fail(s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
 				return false
@@ -494,9 +493,9 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 				request_fail(s, slot, {kind = .Allocation_Failed, allocation = e, phase = .Read})
 				return false
 			}
-		case .Pending:
+		} else if error == .Pending {
 			return false
-		case .Peer_Closed:
+		} else if error == .EOF {
 			if failure := response_trailers_copy(
 				&slot.response,
 				async.client_exchange_trailers(&slot.x),
@@ -507,7 +506,7 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 
 			request_complete(s, slot)
 			return false
-		case:
+		} else {
 			request_exchange_fail(s, slot, error)
 			return false
 		}
@@ -695,7 +694,7 @@ head_coding_undecoded :: proc(slot: ^Slot, head: async.Client_Response) -> bool 
 	return false
 }
 
-header_find :: proc(headers: []async.Http_Header, name: string) -> (string, bool) {
+header_find :: proc(headers: []async.HTTP_Header, name: string) -> (string, bool) {
 	for h in headers {
 		if strings.equal_fold(h.name, name) {
 			return h.value, true
@@ -708,22 +707,27 @@ header_find :: proc(headers: []async.Http_Header, name: string) -> (string, bool
 // ---- errors ----
 
 begin_error :: proc(error: async.Error) -> HTTP_Error {
-	#partial switch error.kind {
-	case .Invalid_Config:
+	if error == async.General_Error.Invalid_Config {
 		return {kind = .Invalid_URL, phase = .Configuration, write_effect = .Not_Sent}
-	case .Unsupported:
+	}
+
+	if error == .Unsupported_Operation {
 		return {kind = .Insecure_URL, phase = .Configuration, write_effect = .Not_Sent}
-	case .Closed, .Cancelled:
+	}
+
+	if error == .Handle_Closed || error == .Host_Cancelled {
 		return {
 			kind = .IO_Failed,
 			phase = .Cancellation,
 			transport = net.Connection_Error.Cancelled,
 			write_effect = .Not_Sent,
 		}
-	case .Allocation_Failed:
+	}
+
+	if allocation := error_allocation(error); allocation != nil {
 		return {
 			kind = .Allocation_Failed,
-			allocation = error.allocation_cause,
+			allocation = allocation,
 			phase = .Admission,
 			write_effect = .Not_Sent,
 		}
@@ -737,33 +741,30 @@ exchange_error :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> HTT
 	failure := async.client_exchange_failure(&slot.x)
 	_, bound := async.client_exchange_protocol(&slot.x)
 	result: HTTP_Error
-
-	http_kind := failure.http.kind
-	if http_kind == .None {
-		http_kind = failure.h2.http.kind
-	}
-	if http_kind == .None {
-		http_kind = failure.h3.http.kind
-	}
-
 	on_wire, _ := async.client_exchange_sent(&slot.x)
+	http_kind, http_ok := failure.(async.HTTP_Error)
+	decode, decode_ok := failure.(async.Coding_Decode_Error)
+	allocation := error_allocation(error)
+	if allocation == nil {
+		allocation = error_allocation(failure)
+	}
 
 	switch {
-	case error.kind == .Timeout:
+	case error == .Deadline_Exceeded:
 		result = {
 			kind  = .Deadline_Failed,
 			phase = .Deadline,
 		}
-	case error.kind == .Cancelled:
+	case error == .Host_Cancelled:
 		result = {
 			kind      = .IO_Failed,
 			phase     = .Cancellation,
 			transport = net.Connection_Error.Cancelled,
 		}
-	case error.kind == .Allocation_Failed:
+	case allocation != nil:
 		result = {
 			kind       = .Allocation_Failed,
-			allocation = error.allocation_cause,
+			allocation = allocation,
 		}
 	// Over HTTP/3 the exchange is bound before its dial; nothing was sent.
 	case !on_wire && slot.origin != nil && slot.origin.refused:
@@ -771,20 +772,23 @@ exchange_error :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> HTT
 			kind  = .Address_Rejected,
 			phase = .Connect,
 		}
-	case failure.decode != .None:
+	case decode_ok && decode != .None:
 		result = {
 			kind     = .Content_Decoding_Failed,
-			decoding = decode_failure(failure.decode),
+			decoding = decode_failure(decode),
 			phase    = .Decode,
 		}
-	case http_kind != .None && http_kind != .IO_Failed:
+	case http_ok && http_kind != .None && http_kind != .IO_Failed:
 		result = {
-			kind       = http_error_kind(http_kind),
-			allocation = failure.http.allocation,
+			kind = http_error_kind(http_kind),
 		}
 	case !bound:
-		cause := error.network_cause
-		if slot.parsed.secure && (failure.tls != nil || dial_tls_failed(cause)) {
+		cause := error_network(error)
+		if cause == nil {
+			cause = error_network(failure)
+		}
+		tls, _ := tls_failure(failure)
+		if slot.parsed.secure && (tls != .None || dial_tls_failed(cause)) {
 			result = {
 				kind      = .TLS_Failed,
 				phase     = .TLS,
@@ -804,18 +808,21 @@ exchange_error :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> HTT
 	case:
 		result = {
 			kind      = .IO_Failed,
-			transport = error.network_cause,
+			transport = error_network(error),
 		}
 	}
 
-	tls, carried := tls_failure(failure.tls)
+	tls, carried := tls_failure(failure)
+	if tls == .None {
+		tls, carried = tls_failure(error)
+	}
 	result.tls_error = tls
 	if result.transport == nil {
 		result.transport = carried
 	}
 
 	// The server said it never processed the request: nothing was acted on.
-	if failure.h2.not_processed || failure.h3.not_processed {
+	if async.client_exchange_not_processed(&slot.x) {
 		result.write_effect = .Not_Sent
 	}
 

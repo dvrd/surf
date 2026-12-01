@@ -1815,8 +1815,9 @@ ws_owa_on_close :: proc(op: ^WebSocket_Op) {
 
 ws_owa_start :: proc(t: ^testing.T, owa: ^Ws_Owa) -> bool {
 	init_error := async.init(&owa.rt, {workers = 2, task_capacity = 8, io_capacity = 32})
-	testing.expect_value(t, init_error.kind, .None)
-	if init_error.kind != .None {
+	testing.expect(t, init_error == nil)
+
+	if init_error != nil {
 		return false
 	}
 
@@ -1836,8 +1837,9 @@ ws_owa_start :: proc(t: ^testing.T, owa: ^Ws_Owa) -> bool {
 	owa.wake = wake
 	owa.signal_up = true
 	spawn_error := async.spawn(&owa.rt, &owa.task)
-	testing.expect_value(t, spawn_error.kind, .None)
-	if spawn_error.kind != .None {
+	testing.expect(t, spawn_error == nil)
+
+	if spawn_error != nil {
 		return false
 	}
 
@@ -1982,8 +1984,9 @@ websocket_read_survives_unrelated_wakes :: proc(t: ^testing.T) {
 	}
 
 	start_error := async.start(&owa.rt)
-	testing.expect_value(t, start_error.kind, .None)
-	if start_error.kind != .None {
+	testing.expect(t, start_error == nil)
+
+	if start_error != nil {
 		return
 	}
 
@@ -2044,8 +2047,9 @@ websocket_stalled_message_times_out_and_idle_session_stays_open :: proc(t: ^test
 	}
 
 	start_error := async.start(&owa.rt)
-	testing.expect_value(t, start_error.kind, .None)
-	if start_error.kind != .None {
+	testing.expect(t, start_error == nil)
+
+	if start_error != nil {
 		return
 	}
 

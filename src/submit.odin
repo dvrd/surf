@@ -310,7 +310,7 @@ upload_finish_owned :: proc(c: ^Client, handle: Request_Handle, source_error: io
 
 // One request on a runtime that lives for this call, on the calling thread.
 // HTTPS authentication always derives server_name from the URL. Roots borrow
-// the caller's Root_Pool. Called from a runtime worker it runs on a helper
+// the caller's Cert_Pool. Called from a runtime worker it runs on a helper
 // thread instead, since a worker cannot host a second runtime.
 execute :: proc(
 	request: Request,
@@ -441,7 +441,7 @@ execute_run :: proc(
 	r: async.Runtime
 
 	if error := async.init(&r, {workers = 1, task_capacity = 8, io_capacity = 256});
-	   error.kind != .None {
+	   error != nil {
 		return {}, {kind = .IO_Failed, phase = .Configuration, write_effect = .Not_Sent}
 	}
 
@@ -463,7 +463,7 @@ execute_run :: proc(
 	); error.kind != .None {
 		// A runtime that never started is destroyed in place.
 		unused := async.destroy(&r)
-		assert(unused.kind == .None)
+		assert(unused == nil)
 
 		return {}, client_error_http(error)
 	}
@@ -489,7 +489,7 @@ execute_run :: proc(
 		if taken.kind == .Pending {
 			// Only a runtime that stopped early leaves the request unfinished,
 			// and nothing says how much of it reached the server.
-			assert(ran.kind != .None)
+			assert(ran != nil)
 			failure = {
 				kind         = .IO_Failed,
 				phase        = .Configuration,
@@ -509,7 +509,7 @@ execute_run :: proc(
 	// A runtime that ran to its end leaves the client's task finished and can
 	// always be destroyed. One that stopped early has failed the request
 	// above, and what it still holds stays allocated.
-	assert(ran.kind != .None || destroyed.kind == .None && torn.kind == .None)
+	assert(ran != nil || destroyed.kind == .None && torn == nil)
 
 	return
 }
@@ -598,12 +598,12 @@ submit :: proc(
 
 // Checks what can be checked before anything is queued.
 request_validate :: proc(config: Config, request: Request, options: Submit_Options) -> HTTP_Error {
-	refuse :: proc(kind: async.Http_Error_Kind) -> HTTP_Error {
+	refuse :: proc(kind: async.HTTP_Error) -> HTTP_Error {
 		return {kind = http_error_kind(kind), phase = .Configuration, write_effect = .Not_Sent}
 	}
 
 	u, parse := async.http_url_parse(request.url)
-	if parse.kind != .None {
+	if parse != nil {
 		return refuse(.Invalid_URL)
 	}
 
@@ -670,7 +670,7 @@ slot_fill :: proc(
 	slot.body = storage[at:][:len(request.body)]
 	at += len(request.body)
 
-	slot.headers, error = make([]async.Http_Header, len(request.headers), s.allocator)
+	slot.headers, error = make([]async.HTTP_Header, len(request.headers), s.allocator)
 	if error != nil {
 		return {kind = .Allocation_Failed}
 	}

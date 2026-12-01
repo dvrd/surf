@@ -178,7 +178,9 @@ WebSocket_Error :: struct {
 WebSocket_Result :: struct {
 	kind:    WebSocket_Error_Kind,
 	error:   async.Error,
-	upgrade: async.WS_Failure,
+	// ws_dial_failure, when the dial itself failed. status is ws_dial_status.
+	failure: async.Error,
+	status:  int,
 	close:   async.WS_Close,
 }
 
@@ -217,11 +219,11 @@ WebSocket_Slot :: struct {
 	released:       bool,
 	// The URL, the origin, the subprotocols and the header strings.
 	storage:        []u8,
-	url:            async.Http_URL,
+	url:            async.HTTP_URL,
 	origin:         string,
 	subprotocols:   []string,
-	headers:        []async.Http_Header,
-	session:        async.WS_Config,
+	headers:        []async.HTTP_Header,
+	session:        async.WS_Session_Config,
 	handshake:      time.Duration,
 	max_message:    int,
 	max_queued:     int,
@@ -595,7 +597,7 @@ websocket_fill :: proc(
 	}
 	slot.subprotocols = subprotocols
 
-	headers, header_error := make([]async.Http_Header, len(options.headers), s.allocator)
+	headers, header_error := make([]async.HTTP_Header, len(options.headers), s.allocator)
 	if header_error != nil {
 		return {kind = .Allocation_Failed}
 	}
@@ -612,15 +614,19 @@ websocket_fill :: proc(
 	at += copy(storage, scheme)
 	at += copy(storage[at:], rest)
 	parsed, parse_error := async.http_url_parse(string(storage[:at]))
-	if parse_error.kind != .None {
-		return {
-			kind = .Invalid_Config,
-			http = {
-				kind = http_error_kind(parse_error.kind),
-				phase = .Configuration,
-				write_effect = .Not_Sent,
-			},
+	if parse_error != nil {
+		http := HTTP_Error {
+			phase = .Configuration,
+			write_effect = .Not_Sent,
 		}
+		if kind, ok := parse_error.(async.HTTP_Error); ok {
+			http.kind = http_error_kind(kind)
+		} else if alloc, is_alloc := parse_error.(mem.Allocator_Error); is_alloc {
+			http.kind = .Allocation_Failed
+			http.allocation = alloc
+		}
+
+		return {kind = .Invalid_Config, http = http}
 	}
 
 	if len(parsed.host) > len(slot.sni) {
@@ -704,9 +710,9 @@ websockets_cancel :: proc(s: ^Client_State) -> bool {
 		switch slot.phase {
 		case .Free, .Ended:
 		case .Queued:
-			websocket_end(s, &slot, {error = {kind = .Cancelled}})
+			websocket_end(s, &slot, {error = .Host_Cancelled})
 		case .Upgrading:
-			websocket_dial_abort(s, &slot, {error = {kind = .Cancelled}})
+			websocket_dial_abort(s, &slot, {error = .Host_Cancelled})
 			websocket_drain(&slot)
 		case .Open:
 			if async.ws_session_cancel(&slot.ws) == .Done {
@@ -731,24 +737,24 @@ websocket_step :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		return false
 	case .Queued:
 		if slot.released || slot.open_op._cancel {
-			websocket_end(s, slot, {error = {kind = .Cancelled}})
+			websocket_end(s, slot, {error = .Host_Cancelled})
 			return true
 		}
 
 		if s.closing {
-			websocket_end(s, slot, {error = {kind = .Closed}})
+			websocket_end(s, slot, {error = .Handle_Closed})
 			return true
 		}
 
 		return websocket_dial(s, slot)
 	case .Upgrading:
 		if slot.released || slot.open_op._cancel {
-			websocket_dial_abort(s, slot, {error = {kind = .Cancelled}})
+			websocket_dial_abort(s, slot, {error = .Host_Cancelled})
 			return websocket_drain(slot)
 		}
 
 		if s.closing {
-			websocket_dial_abort(s, slot, {error = {kind = .Closed}})
+			websocket_dial_abort(s, slot, {error = .Handle_Closed})
 			return websocket_drain(slot)
 		}
 
@@ -766,8 +772,8 @@ websocket_step :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		if s.closing && !slot.close_sent {
 			slot.close_sent = true
 			// An open session on this task takes a valid Close.
-			sent := async.ws_close(&slot.ws, 1001, "")
-			assert(sent.kind == .None)
+			sent := async.ws_session_close(&slot.ws, 1001, "")
+			assert(sent == nil)
 		}
 
 		return websocket_open(s, slot)
@@ -793,11 +799,7 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	} else if net.parse_address(host) == nil {
 		dial.nameservers = client_name_servers(s)
 		if len(dial.nameservers) == 0 {
-			unresolved := async.Error {
-				kind          = .Network_Error,
-				network_cause = net.Resolve_Error.Unable_To_Resolve,
-			}
-			websocket_end(s, slot, {error = unresolved})
+			websocket_end(s, slot, {error = net.Resolve_Error.Unable_To_Resolve})
 			return true
 		}
 	}
@@ -811,8 +813,8 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		roots := client_roots(s)
 		if roots == nil {
 			refused := WebSocket_Result {
-				error = {kind = .Invalid_Config},
-				upgrade = {tls = async.TLS_General_Error.Invalid_Trust_Roots},
+				error = async.General_Error.Invalid_Config,
+				failure = async.TLS_General_Error.Invalid_Trust_Roots,
 			}
 			websocket_end(s, slot, refused)
 			return true
@@ -823,11 +825,13 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 			slot.sni[i] = c + 32 if c >= 'A' && c <= 'Z' else c
 		}
 
+		cache := client_session_cache(s)
 		dial.tls = async.Dial_TLS {
-			server_name        = string(slot.sni[:len(host)]),
-			roots              = roots,
-			client_credentials = client_credentials(s),
-			session_cache      = client_session_cache(s),
+			server_name          = string(slot.sni[:len(host)]),
+			root_cas             = roots,
+			certificates         = client_credentials(s),
+			client_session_cache = cache,
+			remember_tickets     = cache != nil,
 		}
 	}
 
@@ -849,11 +853,12 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		},
 	)
 
-	if error.kind != .None {
+	if error != nil {
 		failure := async.ws_dial_failure(&slot.dial)
+		status := async.ws_dial_status(&slot.dial)
 		async.ws_dial_destroy(&slot.dial)
 		async.stream_destroy(&slot.stream)
-		websocket_end(s, slot, {error = error, upgrade = failure})
+		websocket_end(s, slot, {error = error, failure = failure, status = status})
 		return true
 	}
 
@@ -877,21 +882,29 @@ websocket_policy :: proc(_: string, addresses: []net.Endpoint, user: rawptr) -> 
 
 websocket_upgrading :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	error := async.ws_dial_finish(&slot.dial, &slot.ws)
-	if error.kind == .Pending {
+	if error == .Pending {
 		wait := async.ws_dial_wait(&slot.dial)
-		if wait.kind == .Pending {
+		if wait == .Pending {
 			return false
 		}
 
-		if wait.kind == .None {
+		if wait == nil {
 			return true
 		}
 
 		error = wait
 	}
 
-	if error.kind != .None {
-		websocket_dial_abort(s, slot, {error = error, upgrade = async.ws_dial_failure(&slot.dial)})
+	if error != nil {
+		websocket_dial_abort(
+			s,
+			slot,
+			{
+				error = error,
+				failure = async.ws_dial_failure(&slot.dial),
+				status = async.ws_dial_status(&slot.dial),
+			},
+		)
 		return websocket_drain(slot)
 	}
 
@@ -943,9 +956,9 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 		if read._cancel {
 			slot.read_op = nil
-			websocket_complete(s, read, {error = {kind = .Cancelled}})
+			websocket_complete(s, read, {error = .Host_Cancelled})
 			progressed = true
-		} else if async.ws_message_next(&slot.ws, &message).kind == .None {
+		} else if async.ws_session_message_next(&slot.ws, &message) == nil {
 			slot.read_op = nil
 			read.message = websocket_message_kind(message.kind)
 			read.n = len(message.payload)
@@ -967,18 +980,18 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		result: WebSocket_Result
 
 		if write._cancel {
-			result.error.kind = .Cancelled
+			result.error = .Host_Cancelled
 		} else {
-			sent := async.ws_message_send(
+			sent := async.ws_session_message_send(
 				&slot.ws,
 				websocket_message_async(write.message),
 				write.buffer,
 			)
-			if sent.kind == .Pending {
+			if sent == .Pending {
 				break
 			}
 
-			if sent.kind == .None {
+			if sent == nil {
 				write.n = len(write.buffer)
 			} else {
 				result.error = sent
@@ -999,7 +1012,7 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		slot.close_sent = true
 		reason := string(slot.close_reason[:slot.close_reason_n])
 
-		if error := async.ws_close(&slot.ws, close._code, reason); error.kind != .None {
+		if error := async.ws_session_close(&slot.ws, close._code, reason); error != nil {
 			slot.close_op = nil
 			websocket_complete(s, close, {error = error})
 		}
@@ -1035,33 +1048,35 @@ websocket_finish :: proc(s: ^Client_State, slot: ^WebSocket_Slot) {
 
 // As async reports the end of a session (ws_message_next once it ended).
 websocket_end_error :: proc(close: async.WS_Close) -> async.Error {
-	if close.error.kind != .None {
+	if close.error != nil {
 		return close.error
 	}
 
-	#partial switch close.reason {
+	switch close.reason {
 	case .Peer_Close:
-		return {kind = .Peer_Closed}
+		return .EOF
 	case .Refused:
-		return {kind = .Refused}
+		return .Policy_Refused
 	case .Protocol_Error, .Invalid_Data:
-		return {kind = .Network_Error, network_cause = net.Connection_Error.Protocol_Failed}
+		return net.Connection_Error.Protocol_Failed
 	case .Too_Big:
-		return {kind = .Capacity}
+		return async.General_Error.Capacity
 	case .Timeout:
-		return {kind = .Timeout}
+		return .Deadline_Exceeded
 	case .Cancelled:
-		return {kind = .Cancelled}
+		return .Host_Cancelled
+	case .None, .Local_Close, .Transport:
+		return .Handle_Closed
 	}
 
-	return {kind = .Closed}
+	return .Handle_Closed
 }
 
 // Waits for the Stream's teardown, then destroys it.
 websocket_drain :: proc(slot: ^WebSocket_Slot) -> bool {
 	// A drive error is terminal for the Stream: it is torn down and driven
 	// until it is quiescent.
-	if async.stream_drive(&slot.stream).kind != .None {
+	if async.stream_drive(&slot.stream) != nil {
 		async.stream_abort(&slot.stream)
 	}
 
@@ -1071,7 +1086,7 @@ websocket_drain :: proc(slot: ^WebSocket_Slot) -> bool {
 		return true
 	}
 
-	return async.stream_wait(&slot.stream, false, false, {}).kind != .Pending
+	return async.stream_wait(&slot.stream, false, false, {}) != .Pending
 }
 
 // Ends a session that never reached its Stream.
@@ -1089,7 +1104,7 @@ websocket_fail_ops :: proc(
 	cancelled := error
 	if slot.released {
 		cancelled = {
-			error = {kind = .Cancelled},
+			error = .Host_Cancelled,
 			close = error.close,
 		}
 	}
@@ -1275,52 +1290,68 @@ websocket_message_async :: proc(kind: WebSocket_Message_Kind) -> async.WS_Messag
 }
 
 websocket_error :: proc(result: WebSocket_Result) -> WebSocket_Error {
-	error := result.error
-	failure := WebSocket_Error {
-		status     = result.upgrade.status,
-		upgrade    = websocket_upgrade_failure(result.upgrade.upgrade),
-		http       = http_error_kind(result.upgrade.http.kind),
-		network    = error.network_cause,
-		allocation = error.allocation_cause,
+	detail := result.failure if result.failure != nil else result.error
+	reported := WebSocket_Error {
+		status     = result.status,
+		network    = error_network(result.error),
+		allocation = error_allocation(result.error),
 		close      = websocket_close(result.close),
 	}
+	if reported.network == nil {
+		reported.network = error_network(detail)
+	}
 
-	tls, carried := tls_failure(result.upgrade.tls)
-	failure.tls_error = tls
-	if failure.network == nil {
-		failure.network = carried
+	if reported.allocation == nil {
+		reported.allocation = error_allocation(detail)
+	}
+
+	if upgrade, ok := detail.(async.WS_Upgrade_Error); ok {
+		reported.upgrade = websocket_upgrade_failure(upgrade)
+	}
+
+	if http_kind, ok := detail.(async.HTTP_Error); ok {
+		reported.http = http_error_kind(http_kind)
+	}
+
+	tls, carried := tls_failure(detail)
+	if tls == .None {
+		tls, carried = tls_failure(result.error)
+	}
+	reported.tls_error = tls
+	if reported.network == nil {
+		reported.network = carried
 	}
 
 	if result.kind != .None {
-		failure.kind = result.kind
-		return failure
+		reported.kind = result.kind
+		return reported
 	}
 
-	#partial switch error.kind {
-	case .None:
-		failure.kind = .None
-	case .Invalid_Config:
-		failure.kind = .TLS_Failed if tls != .None else .Invalid_Config
-	case .Cancelled, .Stopping:
-		failure.kind = .Cancelled
-	case .Closed:
-		failure.kind = .Closed
-	case .Peer_Closed:
-		failure.kind = .Peer_Closed
-	case .Timeout:
-		failure.kind = .Timeout
-	case .Refused:
-		refused := failure.status != 0 || failure.upgrade != .None
-		failure.kind = .Refused if refused else .Address_Rejected
-	case .Capacity:
-		failure.kind = .Message_Oversized
-	case .Allocation_Failed:
-		failure.kind = .Allocation_Failed
-	case:
-		failure.kind = websocket_network_kind(failure)
+	cause := result.error if result.error != nil else detail
+	if cause == nil {
+		reported.kind = .None
+	} else if cause == async.General_Error.Invalid_Config {
+		reported.kind = .TLS_Failed if tls != .None else .Invalid_Config
+	} else if cause == .Host_Cancelled || cause == .Stopping {
+		reported.kind = .Cancelled
+	} else if cause == .Handle_Closed {
+		reported.kind = .Closed
+	} else if cause == .EOF {
+		reported.kind = .Peer_Closed
+	} else if cause == .Deadline_Exceeded {
+		reported.kind = .Timeout
+	} else if cause == .Policy_Refused {
+		refused := reported.status != 0 || reported.upgrade != .None
+		reported.kind = .Refused if refused else .Address_Rejected
+	} else if cause == async.General_Error.Capacity {
+		reported.kind = .Message_Oversized
+	} else if error_allocation(cause) != nil {
+		reported.kind = .Allocation_Failed
+	} else {
+		reported.kind = websocket_network_kind(reported)
 	}
 
-	return failure
+	return reported
 }
 
 websocket_network_kind :: proc(failure: WebSocket_Error) -> WebSocket_Error_Kind {

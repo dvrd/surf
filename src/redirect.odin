@@ -8,9 +8,9 @@ import "shared:async"
 // The URL the response at status redirects current to, allocated with allocator.
 redirect_next :: proc(
 	status: int,
-	headers: []async.Http_Header,
-	current: async.Http_Request,
-	u: async.Http_URL,
+	headers: []async.HTTP_Header,
+	current: async.HTTP_Request,
+	u: async.HTTP_URL,
 	config: Config,
 	redirects: int,
 	allocator: mem.Allocator,
@@ -47,7 +47,7 @@ redirect_next :: proc(
 	}
 
 	new_parsed, parse_err := async.http_url_parse(new_url)
-	if parse_err.kind != .None {
+	if parse_err != nil {
 		delete(new_url, allocator)
 		return "", {kind = .Invalid_Redirect}
 	}
@@ -80,7 +80,7 @@ redirect_next :: proc(
 	return new_url, {}
 }
 
-redirect_origin_safe :: proc(request: async.Http_Request, previous, next: async.Http_URL) -> bool {
+redirect_origin_safe :: proc(request: async.HTTP_Request, previous, next: async.HTTP_URL) -> bool {
 	cross_origin :=
 		previous.secure != next.secure ||
 		previous.port != next.port ||
@@ -116,7 +116,7 @@ redirect_origin_safe :: proc(request: async.Http_Request, previous, next: async.
 // Resolve absolute, network-path, root-relative, query-only and relative paths.
 // Dot segments are removed without decoding percent escapes (RFC3986 section5).
 redirect_url :: proc(
-	base: async.Http_URL,
+	base: async.HTTP_URL,
 	location: string,
 	allocator: mem.Allocator,
 ) -> (
@@ -151,7 +151,7 @@ redirect_url :: proc(
 	}
 	parsed, pe := async.http_url_parse(cast(string)storage)
 
-	if pe.kind != .None {
+	if pe != nil {
 		delete(storage, allocator)
 		return "", {kind = .Invalid_Redirect}
 	}
@@ -182,7 +182,7 @@ redirect_url :: proc(
 	return cast(string)result, {}
 }
 
-redirect_parts :: proc(base: async.Http_URL, location: string, parts: ^[5]string) -> int {
+redirect_parts :: proc(base: async.HTTP_URL, location: string, parts: ^[5]string) -> int {
 	assert(len(location) > 0 && len(location) <= async.HTTP_MAX_HEADER_SIZE)
 	count := 0
 	scheme_end := strings.index_byte(location, ':')

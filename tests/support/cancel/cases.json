@@ -564,7 +564,7 @@
       "action": "release_success",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "None"
+      "expected_runtime_error": "nil"
     },
     {
       "name": "rawconnect-tcp-owner_cancel",
@@ -573,7 +573,7 @@
       "action": "owner_cancel",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Cancelled"
+      "expected_runtime_error": "Host_Cancelled"
     },
     {
       "name": "rawconnect-tcp-close_connect",
@@ -582,7 +582,7 @@
       "action": "close_connect",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Closed"
+      "expected_runtime_error": "Handle_Closed"
     },
     {
       "name": "rawconnect-tcp-runtime_shutdown",
@@ -591,7 +591,7 @@
       "action": "runtime_shutdown",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Cancelled"
+      "expected_runtime_error": "Host_Cancelled"
     },
     {
       "name": "rawconnect-tcp-later_finish",
@@ -600,7 +600,7 @@
       "action": "later_finish",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Timeout"
+      "expected_runtime_error": "Deadline_Exceeded"
     },
     {
       "name": "rawconnect-tcp-earlier_finish",
@@ -609,7 +609,7 @@
       "action": "earlier_finish",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Timeout"
+      "expected_runtime_error": "Deadline_Exceeded"
     },
     {
       "name": "rawconnect-tls-release_success",
@@ -618,7 +618,7 @@
       "action": "release_success",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "None"
+      "expected_runtime_error": "nil"
     },
     {
       "name": "rawconnect-tls-owner_cancel",
@@ -627,7 +627,7 @@
       "action": "owner_cancel",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Cancelled"
+      "expected_runtime_error": "Host_Cancelled"
     },
     {
       "name": "rawconnect-tls-close_connect",
@@ -636,7 +636,7 @@
       "action": "close_connect",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Closed"
+      "expected_runtime_error": "Handle_Closed"
     },
     {
       "name": "rawconnect-tls-runtime_shutdown",
@@ -645,7 +645,7 @@
       "action": "runtime_shutdown",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Cancelled"
+      "expected_runtime_error": "Host_Cancelled"
     },
     {
       "name": "rawconnect-tls-later_finish",
@@ -654,7 +654,7 @@
       "action": "later_finish",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Timeout"
+      "expected_runtime_error": "Deadline_Exceeded"
     },
     {
       "name": "rawconnect-tls-earlier_finish",
@@ -663,7 +663,7 @@
       "action": "earlier_finish",
       "layer": "runtime_connect_slot",
       "class": "accepted_connecting_boundary",
-      "expected_runtime_error": "Timeout"
+      "expected_runtime_error": "Deadline_Exceeded"
     }
   ],
   "platform_scope": {

@@ -100,8 +100,8 @@ run_client :: proc() {
 	before := fd_count()
 	r: async.Runtime
 	assert(
-		async.init(&r, {workers = 1, task_capacity = 4, io_capacity = 16, allocator = allocator}).kind ==
-		.None,
+		async.init(&r, {workers = 1, task_capacity = 4, io_capacity = 16, allocator = allocator}) ==
+		nil,
 	)
 	c: surf.Client
 	config := surf.Client_Config {
@@ -168,7 +168,7 @@ run_client :: proc() {
 	assert(error.kind == .None)
 	delete(payload, allocator)
 	start := time.tick_now()
-	assert(async.start(&r).kind == .None)
+	assert(async.start(&r) == nil)
 
 	for !os.exists(fmt.tprintf("%s/held", dir)) {
 		assert(time.tick_since(start) < 5 * time.Second)
@@ -265,8 +265,8 @@ run_client :: proc() {
 	_, late := surf.client_poll(&c)
 	assert(!late)
 	assert(surf.client_destroy(&c).kind == .None)
-	assert(async.wait_idle(&r).kind == .None)
-	assert(async.destroy(&r).kind == .None)
+	assert(async.wait_idle(&r) == nil)
+	assert(async.destroy(&r) == nil)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == before)
 	state, e := budget.snapshot(scope)
@@ -301,7 +301,7 @@ Boundary :: struct {
 	connecting:          async.Connecting_Socket,
 	release:             bool,
 	resumes, done_calls: int,
-	result:              async.Error,
+	result:              async.Runtime_Error,
 	supplied:            async.Deadline,
 }
 boundary_resume :: proc(data: rawptr) -> async.Resume_Result {
@@ -318,12 +318,12 @@ boundary_resume :: proc(data: rawptr) -> async.Resume_Result {
 
 	socket, error := async.finish_connect(b.connecting, supplied)
 
-	if error.kind == .None {
-		assert(async.close_connect(b.connecting).kind == .Invalid_Socket)
-		assert(async.close(socket).kind == .None)
+	if error == nil {
+		assert(async.close_connect(b.connecting) == .Bad_Socket)
+		assert(async.close(socket) == nil)
 	}
 
-	assert(async.close_connect(b.connecting).kind == .Closed)
+	assert(async.close_connect(b.connecting) == .Handle_Closed)
 	sync.lock(&b.mu)
 	b.result = error
 	sync.unlock(&b.mu)
@@ -359,8 +359,8 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	before := fd_count()
 	r: async.Runtime
 	assert(
-		async.init(&r, {workers = 1, task_capacity = 3, io_capacity = 8, allocator = allocator}).kind ==
-		.None,
+		async.init(&r, {workers = 1, task_capacity = 3, io_capacity = 8, allocator = allocator}) ==
+		nil,
 	)
 	boundary := Boundary {
 		r = &r,
@@ -374,7 +374,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	}
 
 	boundary.task = &task
-	assert(async.register(&r, &task).kind == .None)
+	assert(async.register(&r, &task) == nil)
 	original := async.deadline_after(
 		&r,
 		700 * time.Millisecond if \
@@ -382,10 +382,10 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 			5 * time.Second,
 	)
 	connecting, error := async.begin_connect(&r, &task, endpoint, original)
-	assert(error.kind == .None)
+	assert(error == nil)
 	boundary.connecting = connecting
 	bound, bind_error := async.connect_bound_endpoint(connecting)
-	assert(bind_error.kind == .None && bound.port > 0)
+	assert(bind_error == nil && bound.port > 0)
 	c: surf.Client
 	config := surf.Client_Config {
 		http = {allow_http = true, scope = scope, timeout = 2 * time.Second},
@@ -410,7 +410,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	)
 	assert(submit_error.kind == .None)
 	assert(async.wake(&r, &task))
-	assert(async.start(&r).kind == .None)
+	assert(async.start(&r) == nil)
 	start := time.tick_now()
 
 	for !os.exists(fmt.tprintf("%s/held", dir)) {
@@ -440,7 +440,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	assert(boundary.resumes >= 1 && boundary.done_calls == 0)
 	sync.unlock(&boundary.mu)
 	_, still_connecting := async.connect_bound_endpoint(connecting)
-	assert(still_connecting.kind == .None)
+	assert(still_connecting == nil)
 	assert(!os.exists(fmt.tprintf("%s/release", dir)))
 
 	if mode == "deadline" || mode == "later_finish" {
@@ -467,9 +467,9 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 
 	switch mode {
 	case "owner_cancel":
-		assert(async.cancel(&r, &task).kind == .None)
+		assert(async.cancel(&r, &task) == nil)
 	case "close_connect":
-		assert(async.close_connect(connecting).kind == .None)
+		assert(async.close_connect(connecting) == nil)
 		async.wake(&r, &task)
 	case "runtime_shutdown":
 		async.shutdown(&r)
@@ -479,21 +479,21 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 		panic("unknown mode")
 	}
 
-	expected: async.Error_Kind = .Timeout
+	expected: async.Runtime_Error = .Deadline_Exceeded
 
 	if mode == "release_success" {
-		expected = .None
+		expected = nil
 	}
 
 	if mode == "owner_cancel" || mode == "runtime_shutdown" {
-		expected = .Cancelled
+		expected = .Host_Cancelled
 	}
 
 	if mode == "close_connect" {
-		expected = .Closed
+		expected = .Handle_Closed
 	}
 
-	result: async.Error
+	result: async.Runtime_Error
 
 	for {
 		sync.lock(&boundary.mu)
@@ -502,7 +502,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 		sync.unlock(&boundary.mu)
 
 		if done > 0 {
-			assert(done == 1 && result.kind == expected)
+			assert(done == 1 && result == expected)
 			break
 		}
 
@@ -521,8 +521,8 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	_, late := surf.client_poll(&c)
 	assert(!late)
 	assert(surf.client_destroy(&c).kind == .None)
-	assert(async.wait_idle(&r).kind == .None)
-	assert(async.destroy(&r).kind == .None)
+	assert(async.wait_idle(&r) == nil)
+	assert(async.destroy(&r) == nil)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == before)
 	state, se := budget.snapshot(scope)
@@ -543,7 +543,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 		mode == "deadline" || mode == "later_finish",
 		mode == "later_finish",
 		mode == "earlier_finish",
-		result.kind,
+		"nil" if result == nil else fmt.tprintf("%v", result),
 	)
 }
 

@@ -162,11 +162,12 @@ peer_read :: proc(peer: ^Peer, count: int) -> bool {
 	return true
 }
 
-roots_load :: proc(t: ^testing.T, path: string) -> ^tls.Root_Pool {
-	pool := new(tls.Root_Pool)
+roots_load :: proc(t: ^testing.T, path: string) -> ^tls.Cert_Pool {
+	pool := new(tls.Cert_Pool)
 
-	if error := tls.root_pool_load_file(pool, path);
-	   !testing.expectf(t, error == nil, "roots %s: %v", path, error) {
+	added, failure := tls.cert_pool_load_file(pool, path)
+
+	if !testing.expectf(t, added && failure == nil, "roots %s: %v", path, failure) {
 		free(pool)
 		return nil
 	}
@@ -174,15 +175,15 @@ roots_load :: proc(t: ^testing.T, path: string) -> ^tls.Root_Pool {
 	return pool
 }
 
-roots_destroy :: proc(pool: ^tls.Root_Pool) {
-	tls.root_pool_destroy(pool)
+roots_destroy :: proc(pool: ^tls.Cert_Pool) {
+	tls.cert_pool_destroy(pool)
 	free(pool)
 }
 
 client_dial :: proc(
 	client: ^tls.Conn,
 	peer: ^Peer,
-	roots: ^tls.Root_Pool,
+	roots: ^tls.Cert_Pool,
 	alpn: []string,
 ) -> tls.Error {
 	return tls.dial(
@@ -192,7 +193,7 @@ client_dial :: proc(
 		{
 			server_name = "localhost",
 			root_cas = roots.roots[:roots.count],
-			alpn_protocols = alpn,
+			next_protos = alpn,
 			handshake_timeout = PEER_TIMEOUT,
 			no_system_roots = true,
 		},
@@ -222,7 +223,7 @@ setup :: proc(
 	script: Script,
 ) -> (
 	peer: ^Peer,
-	roots: ^tls.Root_Pool,
+	roots: ^tls.Cert_Pool,
 	ok: bool,
 ) {
 	if !testing.expect(t, loopback.load_identity(CREDENTIALS), "load the fixture identity") {

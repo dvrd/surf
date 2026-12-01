@@ -249,7 +249,7 @@ upload_chunk :: proc(f: ^Fixture, size: int, offset: int) -> surf.Body_Chunk {
 	}
 
 	result, error := owned.take_custom(&bytes, size, upload_release, &f.upload)
-	assert(error.kind == .None && bytes == nil)
+	assert(error == nil && bytes == nil)
 	f.evidence.source_created += 1
 
 	return surf.body_chunk_from(result)
@@ -284,8 +284,8 @@ initialize :: proc(f: ^Fixture) {
 	f.runtime = new(async.Runtime, f.allocator)
 	f.client = new(surf.Client, f.allocator)
 	assert(
-		async.init(f.runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = f.allocator}).kind ==
-		.None,
+		async.init(f.runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = f.allocator}) ==
+		nil,
 	)
 
 	if f.encrypted {
@@ -471,7 +471,7 @@ submit :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	}
 
 	if f.mode != "upload-backing" {
-		assert(async.start(f.runtime).kind == .None)
+		assert(async.start(f.runtime) == nil)
 	}
 
 	if f.mode == "allocation-head-fields" {
@@ -540,7 +540,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 		assert(status == .Backpressure && error.kind == .None && surf.body_chunk_valid(&chunks[2]))
 		f.evidence.source_rejected += 1
 		f.evidence.credit_preserved = true
-		assert(async.start(f.runtime).kind == .None)
+		assert(async.start(f.runtime) == nil)
 		started := time.tick_now()
 
 		for {
@@ -913,8 +913,8 @@ cleanup :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 
 	assert(surf.client_destroy(f.client).kind == .None)
 	async.shutdown(f.runtime)
-	assert(async.join(f.runtime).kind == .None)
-	assert(async.destroy(f.runtime).kind == .None)
+	assert(async.join(f.runtime) == nil)
+	assert(async.destroy(f.runtime) == nil)
 	mem.free(f.client, f.allocator)
 	mem.free(f.runtime, f.allocator)
 	f.client = nil
@@ -986,7 +986,7 @@ buffered :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 		{method = .GET, url = fmt.tprintf("%s://127.0.0.1:%d/start", scheme, endpoint.port)},
 	)
 	assert(error.kind == .None)
-	assert(async.start(f.runtime).kind == .None)
+	assert(async.start(f.runtime) == nil)
 	completion(f, handle)
 	response: surf.Response
 	error = surf.client_take(f.client, handle, &response)

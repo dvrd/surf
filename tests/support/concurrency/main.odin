@@ -246,8 +246,8 @@ main :: proc() {
 	}
 
 	assert(
-		async.init(&s.runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}).kind ==
-		.None,
+		async.init(&s.runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}) ==
+		nil,
 	)
 	config := surf.Client_Config {
 		http = {allow_http = true, timeout = 10 * time.Second, scope = scope},
@@ -266,7 +266,7 @@ main :: proc() {
 
 	assert(
 		surf.client_init(&s.client, &s.runtime, config, allocator).kind == .None &&
-		async.start(&s.runtime).kind == .None,
+		async.start(&s.runtime) == nil,
 	)
 	producers: [4]Producer
 	producer_threads: [4]^thread.Thread
@@ -302,7 +302,7 @@ main :: proc() {
 			thread.destroy(worker)
 		}
 
-		assert(async.join(&s.runtime).kind == .None && async.destroy(&s.runtime).kind == .None)
+		assert(async.join(&s.runtime) == nil && async.destroy(&s.runtime) == nil)
 		assert(os.write_entire_file(fmt.tprintf("%s/release", dir), "release") == nil)
 	}
 
@@ -353,7 +353,7 @@ main :: proc() {
 		}
 
 		assert(
-			async.wait_idle(&s.runtime).kind == .None && async.destroy(&s.runtime).kind == .None,
+			async.wait_idle(&s.runtime) == nil && async.destroy(&s.runtime) == nil,
 		)
 	}
 

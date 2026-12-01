@@ -35,7 +35,7 @@ budget_begin :: proc(
 
 	managed_scope, managed := async.budget_allocator_scope(backing)
 	if managed && !async.budget_covers(managed_scope, scope) {
-		reason: async.Budget_Error = .Invalid_Config
+		reason: async.Budget_Scope_Error = .Invalid_Config
 		if !async.budget_same_root(managed_scope, scope) {
 			reason = .Foreign_Root
 		}
@@ -100,22 +100,34 @@ budget_create_allocator :: proc(
 	return binding, budget_allocator_error(error)
 }
 
-budget_allocator_error :: proc(error: async.Budget_Allocator_Error) -> HTTP_Error {
-	if error.kind == .None {
+budget_allocator_error :: proc(error: async.Budget_Error) -> HTTP_Error {
+	if error == nil {
 		return {}
 	}
 
-	result := budget_error(error.budget)
-	result.allocation = error.allocation
+	switch cause in error {
+	case async.Budget_Scope_Error:
+		return budget_error(cause)
+	case async.Budget_Allocator_Error:
+		kind: HTTP_Error_Kind = .Allocation_Failed
+		if cause == .Invalid_Config || cause == .Invalid_Handle {
+			kind = .Invalid_Config
+		}
 
-	if error.kind == .Invalid_Config || error.kind == .Invalid_Handle {
-		result.kind = .Invalid_Config
+		return {kind = kind, phase = .Admission, write_effect = .Not_Sent}
+	case mem.Allocator_Error:
+		return {
+			kind = .Allocation_Failed,
+			allocation = cause,
+			phase = .Admission,
+			write_effect = .Not_Sent,
+		}
 	}
 
-	return result
+	return {kind = .Allocation_Failed, phase = .Admission, write_effect = .Not_Sent}
 }
 
-budget_error :: proc(reason: async.Budget_Error) -> HTTP_Error {
+budget_error :: proc(reason: async.Budget_Scope_Error) -> HTTP_Error {
 	kind: HTTP_Error_Kind = .Allocation_Failed
 
 	if reason == .Invalid_Config || reason == .Invalid_Handle || reason == .Foreign_Root {

@@ -78,8 +78,8 @@ main :: proc() {
 	fd_before := fd_count()
 	runtime: async.Runtime
 	assert(
-		async.init(&runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}).kind ==
-		.None,
+		async.init(&runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}) ==
+		nil,
 	)
 	c: surf.Client
 	config := surf.Client_Config {
@@ -127,7 +127,7 @@ main :: proc() {
 
 	fields[0] = {}
 	assert(os.write_entire_file(fmt.tprintf("%s/input-mutated", dir), "done") == nil)
-	assert(async.start(&runtime).kind == .None)
+	assert(async.start(&runtime) == nil)
 	first := wait_completion(&c, handle)
 	assert(first.error.kind == .None)
 	response_a: surf.Response
@@ -175,8 +175,8 @@ main :: proc() {
 
 	assert(surf.client_destroy(&c).kind == .None)
 	async.shutdown(&runtime)
-	assert(async.join(&runtime).kind == .None)
-	assert(async.destroy(&runtime).kind == .None)
+	assert(async.join(&runtime) == nil)
+	assert(async.destroy(&runtime) == nil)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == fd_before)
 	retained, error_scope := budget.snapshot(scope)
@@ -264,8 +264,8 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	fd_before := fd_count()
 	runtime: async.Runtime
 	assert(
-		async.init(&runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}).kind ==
-		.None,
+		async.init(&runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}) ==
+		nil,
 	)
 	c: surf.Client
 	config := surf.Client_Config {
@@ -288,7 +288,7 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	held_url := fmt.tprintf("%s://127.0.0.1:%d/hold", scheme, endpoint.port)
 	held, error := surf.client_submit(&c, {method = .GET, url = held_url})
 	assert(error.kind == .None)
-	assert(async.start(&runtime).kind == .None)
+	assert(async.start(&runtime) == nil)
 	start := time.tick_now()
 
 	for !os.exists(fmt.tprintf("%s/held", dir)) {
@@ -357,8 +357,8 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 
 	assert(surf.client_destroy(&c).kind == .None)
 	async.shutdown(&runtime)
-	assert(async.join(&runtime).kind == .None)
-	assert(async.destroy(&runtime).kind == .None)
+	assert(async.join(&runtime) == nil)
+	assert(async.destroy(&runtime) == nil)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == fd_before)
 	state, state_error := budget.snapshot(scope)

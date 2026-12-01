@@ -21,7 +21,8 @@ Site :: struct {
 	task:        async.Task,
 	server:      async.Server,
 	config:      async.Server_Config,
-	store:       ^async.Credential_Store,
+	store:       ^async.Certificate,
+	presented:   [1]^async.Certificate,
 	port:        int,
 	begun:       bool,
 	begin_error: async.Error,
@@ -76,27 +77,29 @@ shared_port :: proc() -> int {
 start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 	allocator := runtime.heap_allocator()
 
-	if async.init(&s.r, {workers = 2, task_capacity = 64, io_capacity = 256}).kind != .None {
+	if async.init(&s.r, {workers = 2, task_capacity = 64, io_capacity = 256}) != nil {
 		return false
 	}
 
-	if async.start(&s.r).kind != .None {
+	if async.start(&s.r) != nil {
 		async.destroy(&s.r)
 		return false
 	}
 
-	store, store_error := async.credential_store_from_pem(CERT, KEY, allocator)
-	if store_error.kind != .None {
+	store, store_error := async.certificate_from_pem(CERT, KEY, allocator)
+
+	if store_error != nil {
 		stop_runtime(s)
 		return false
 	}
 
 	s.store = store
+	s.presented[0] = store
 
 	s.port = shared_port()
 	s.config = {
 		endpoint = {net.IP4_Loopback, s.port},
-		tls = async.Accept_TLS_Config{store = store},
+		tls = async.Accept_TLS_Config{certificates = s.presented[:]},
 		protocols = protocols,
 		quic_port = s.port,
 	}
@@ -113,13 +116,15 @@ start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 		},
 	}
 
-	if async.spawn(&s.r, &s.task).kind != .None {
-		async.credential_store_destroy(s.store)
+	if async.spawn(&s.r, &s.task) != nil {
+		async.certificate_destroy(s.store)
+		s.store = nil
+		s.presented[0] = nil
 		stop_runtime(s)
 		return false
 	}
 
-	if !sync.sema_wait_with_timeout(&s.ready, 5 * time.Second) || s.begin_error.kind != .None {
+	if !sync.sema_wait_with_timeout(&s.ready, 5 * time.Second) || s.begin_error != nil {
 		stop(s)
 		return false
 	}
@@ -131,7 +136,9 @@ stop :: proc(s: ^Site) {
 	async.server_shutdown(&s.server, async.deadline_after(&s.r, time.Second))
 	sync.sema_wait_with_timeout(&s.done, 5 * time.Second)
 	stop_runtime(s)
-	async.credential_store_destroy(s.store)
+	async.certificate_destroy(s.store)
+	s.store = nil
+	s.presented[0] = nil
 }
 
 stop_runtime :: proc(s: ^Site) {
@@ -156,7 +163,7 @@ site_resume :: proc(data: rawptr) -> async.Resume_Result {
 		s.begin_error = async.server_begin(&s.server, &s.task, s.config, handler, s)
 		sync.post(&s.ready)
 
-		if s.begin_error.kind != .None {
+		if s.begin_error != nil {
 			return .Done
 		}
 	}
@@ -199,14 +206,16 @@ handler :: proc(
 	for {
 		n, error := async.request_body_read(r, buffer[:])
 
-		#partial switch error.kind {
-		case .None:
+		if error == nil {
 			append(&a.body, ..buffer[:n])
 			continue
-		case .Pending:
+		}
+
+		if error == .Pending {
 			return .Waiting
-		case .Peer_Closed:
-		case:
+		}
+
+		if error != .EOF {
 			return .Done
 		}
 
@@ -225,17 +234,17 @@ handler :: proc(
 		body = transmute([]u8)path
 	}
 
-	if async.response_exchange_init(w, &a.x).kind != .None {
+	if async.response_exchange_init(w, &a.x) != nil {
 		return .Done
 	}
 
-	if async.exchange_respond(&a.x, {status = 200, content_length = i64(len(body))}).kind !=
-	   .None {
+	if async.exchange_respond(&a.x, {status = 200, content_length = i64(len(body))}) != nil {
 		return .Done
 	}
 
 	chunk, copied := async.owned_copy_bounded(body, len(body))
-	if copied.kind != .None {
+
+	if copied != nil {
 		return .Done
 	}
 
@@ -244,7 +253,7 @@ handler :: proc(
 		return .Done
 	}
 
-	if async.exchange_finish(&a.x).kind != .None || async.response_send(w, &a.x).kind != .None {
+	if async.exchange_finish(&a.x) != nil || async.response_send(w, &a.x) != nil {
 		return .Done
 	}
 

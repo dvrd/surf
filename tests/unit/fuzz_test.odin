@@ -230,7 +230,7 @@ fuzz_redirect_url_resolves_to_a_normalized_url_or_refuses :: proc(t: ^testing.T)
 	for _ in 0 ..< FUZZ_ROUNDS {
 		base_text := rand.choice(bases)
 		base, be := async.http_url_parse(base_text)
-		testing.expect(t, be.kind == .None)
+		testing.expect(t, be == nil)
 
 		location := fuzz_input(buffer[:], FUZZ_LOCATION_PIECES)
 		url, error := redirect_url(base, location, context.allocator)
@@ -249,7 +249,7 @@ fuzz_redirect_url_resolves_to_a_normalized_url_or_refuses :: proc(t: ^testing.T)
 			parsed, pe := async.http_url_parse(url)
 			testing.expectf(
 				t,
-				pe.kind == .None,
+				pe == nil,
 				"seed %v: %q + %q gave unparseable %q",
 				t.seed,
 				base_text,

@@ -220,8 +220,7 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	for len(slot.chunks) < s.capacities.response_chunks {
 		n, error := async.client_exchange_read(&slot.x, s.read_buffer[:])
 
-		#partial switch error.kind {
-		case .None:
+		if error == nil {
 			slot.received += u64(n)
 			if slot.received > limit {
 				request_fail(s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
@@ -229,11 +228,12 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 			}
 
 			chunk, copied := async.owned_copy_bounded(s.read_buffer[:n], n, s.response_alloc)
-			if copied.kind != .None {
+			if copied != nil {
+				copied_error := body_chunk_error(copied)
 				request_fail(
 					s,
 					slot,
-					{kind = .Allocation_Failed, allocation = copied.allocation, phase = .Read},
+					{kind = .Allocation_Failed, allocation = copied_error.allocation, phase = .Read},
 				)
 				return false
 			}
@@ -241,19 +241,19 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 			assert(len(slot.chunks) < cap(slot.chunks))
 			append(&slot.chunks, chunk)
 			slot_signal(s, slot)
-		case .Pending:
+		} else if error == .Pending {
 			return false
-		case .Peer_Closed:
+		} else if error == .EOF {
 			request_complete(s, slot)
 			return false
-		case:
+		} else {
 			request_exchange_fail(s, slot, error)
 			return false
 		}
 	}
 
 	// Paused while the caller drains its chunks; the deadline still holds.
-	if async.sleep_until_earlier(s.runtime, slot.deadline).kind == .None {
+	if async.sleep_until_earlier(s.runtime, slot.deadline) == nil {
 		request_fail(s, slot, {kind = .Deadline_Failed, phase = .Deadline})
 	}
 

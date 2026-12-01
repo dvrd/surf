@@ -174,8 +174,12 @@ effective_body_limit :: proc(c: Config) -> int {
 	return c.max_body_size
 }
 
-http_protocol_error :: proc(error: async.Http_Error) -> HTTP_Error {
-	return {kind = http_error_kind(error.kind), allocation = error.allocation, phase = .Protocol}
+http_protocol_error :: proc(error: async.HTTP_Error) -> HTTP_Error {
+	if error == .None {
+		return {}
+	}
+
+	return {kind = http_error_kind(error), phase = .Protocol}
 }
 
 // Moves the response's complete body allocation into a separately releasable
@@ -190,7 +194,7 @@ response_take_body :: proc(response: ^Response) -> (Body_Chunk, Body_Chunk_Error
 	}
 
 	owned, error := async.owned_take_dynamic(&response.body_storage)
-	if error.kind != .None {
+	if error != nil {
 		return {}, body_chunk_error(error)
 	}
 

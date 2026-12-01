@@ -7,7 +7,7 @@ import "shared:async"
 response_head_copy :: proc(
 	response: ^Response,
 	status: int,
-	headers: []async.Http_Header,
+	headers: []async.HTTP_Header,
 	allocator: mem.Allocator,
 ) -> HTTP_Error {
 	storage, fields, error := header_fields_copy(headers, allocator)
@@ -26,7 +26,7 @@ response_head_copy :: proc(
 	return {}
 }
 
-response_trailers_copy :: proc(response: ^Response, trailers: []async.Http_Header) -> HTTP_Error {
+response_trailers_copy :: proc(response: ^Response, trailers: []async.HTTP_Header) -> HTTP_Error {
 	if len(trailers) == 0 {
 		return {}
 	}
@@ -78,7 +78,7 @@ response_clone :: proc(source: ^Response, allocator: mem.Allocator) -> (Response
 }
 
 header_fields_copy :: proc(
-	headers: []async.Http_Header,
+	headers: []async.HTTP_Header,
 	allocator: mem.Allocator,
 ) -> (
 	storage: []u8,

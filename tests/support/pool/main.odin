@@ -78,8 +78,8 @@ main :: proc() {
 	before := fd_count()
 	r: runtime_async.Runtime
 	assert(
-		runtime_async.init(&r, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}).kind ==
-		.None,
+		runtime_async.init(&r, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}) ==
+		nil,
 	)
 	c: surf.Client
 	config := surf.Client_Config {
@@ -123,7 +123,7 @@ main :: proc() {
 	}
 
 	assert(surf.client_init(&c, &r, config, allocator).kind == .None)
-	assert(runtime_async.start(&r).kind == .None)
+	assert(runtime_async.start(&r) == nil)
 	result := Mode_Result{}
 
 	if framing {
@@ -229,8 +229,8 @@ main :: proc() {
 	}
 
 	assert(surf.client_destroy(&c).kind == .None)
-	assert(runtime_async.wait_idle(&r).kind == .None)
-	assert(runtime_async.destroy(&r).kind == .None)
+	assert(runtime_async.wait_idle(&r) == nil)
+	assert(runtime_async.destroy(&r) == nil)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == before)
 	usage, usage_error := budget.snapshot(scope)
