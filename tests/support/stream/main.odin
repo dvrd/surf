@@ -130,7 +130,6 @@ extended_correctness_budget :: proc(f: ^Fixture) -> bool {
 is_error :: proc(mode: string) -> bool {
 	return(
 		strings.has_prefix(mode, "chunk-") ||
-		mode == "conflicting-framing" ||
 		mode == "short-length" ||
 		strings.has_prefix(mode, "coding-") ||
 		mode == "gzip-crc" ||
@@ -138,7 +137,6 @@ is_error :: proc(mode: string) -> bool {
 		mode == "gzip-size" ||
 		mode == "gzip-truncated" ||
 		mode == "gzip-trailing" ||
-		mode == "gzip-members" ||
 		mode == "gzip-fhcrc-invalid" ||
 		mode == "gzip-encoded-limit" ||
 		mode == "gzip-decoded-limit" ||
@@ -361,6 +359,16 @@ check_payload :: proc(f: ^Fixture, bytes: []u8) {
 
 		if f.mode == "gzip-amplification" {
 			expected = 'A'
+		}
+
+		if f.mode == "gzip-members" {
+			member := int(offset)
+			if member >= f.size {
+				member -= f.size
+				assert(member < 31)
+			}
+
+			expected = pattern_byte(u64(member))
 		}
 
 		if is_upload(f.mode) || strings.has_prefix(f.mode, "redirect") {

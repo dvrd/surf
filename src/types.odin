@@ -318,6 +318,8 @@ http3_pool_init :: proc(
 		qpack                   = http3_qpack(qpack),
 		ecn                     = ecn,
 		max_response_body_bytes = async.HTTP_MAX_BODY_SIZE,
+		// The exchange deadline bounds a quiet body. Zero would add 30s.
+		body_idle_timeout       = async.CLIENT_BODY_IDLE_OFF,
 		allocator               = allocator,
 	}
 

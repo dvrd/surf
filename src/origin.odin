@@ -145,12 +145,22 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 		setup = effective_timeout(s.config)
 	}
 
+	// Config.timeout already bounds the exchange. Zero would add a 30s silence
+	// cap, and a zero queue would cap waiters at 1024 under the slot count.
 	config := async.Client_Config {
 		dial = {host = o.dial_host, port = o.port, nameservers = servers},
 		dial_timeout = setup,
 		protocols = {.HTTP1, .H2},
 		max_connections = s.capacities.connections_per_origin,
-		http1 = {max_response_body_bytes = limit, decode = o.decode},
+		max_queued = s.capacities.requests,
+		body_idle_timeout = async.CLIENT_BODY_IDLE_OFF,
+		// An exchange destroyed before its body is read closes the connection.
+		// Zero would drain a buffered body and reuse it.
+		http1 = {
+			max_response_body_bytes = limit,
+			decode = o.decode,
+			max_drain_bytes = async.H1_DRAIN_OFF,
+		},
 		http2 = {max_response_body_bytes = limit, decode = o.decode},
 		allocator = s.allocator,
 	}
@@ -254,6 +264,8 @@ client_h3_pool :: proc(s: ^Client_State) -> ^async.H3_Pool {
 		qpack                   = http3_qpack(s.config.http3_qpack),
 		ecn                     = s.config.http3_ecn,
 		max_response_body_bytes = async.HTTP_MAX_BODY_SIZE,
+		// The exchange deadline bounds a quiet body. Zero would add 30s.
+		body_idle_timeout       = async.CLIENT_BODY_IDLE_OFF,
 		allocator               = s.allocator,
 	}
 

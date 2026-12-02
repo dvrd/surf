@@ -341,8 +341,8 @@ http2_missing_alpn_stays_on_http1 :: proc(t: ^testing.T) {
 }
 
 // GOAWAY with last-stream 0 right after the preface: the server says it
-// processed nothing, so the request is reported as not sent. The client may
-// already have sent its HEADERS before the GOAWAY arrived, but never again.
+// processed nothing. The exchange sends the request once more on a new
+// connection, and that one says the same, so the call fails as not sent.
 @(test)
 http2_goaway_does_not_send_the_request :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)
@@ -374,5 +374,5 @@ http2_goaway_does_not_send_the_request :: proc(t: ^testing.T) {
 	headers, ok := peer_wait_int(peer, "\"headers\":", 5 * time.Second)
 	testing.expect(t, ok)
 	testing.expect(t, headers <= 1)
-	testing.expect_value(t, peer_count(peer, CONN_EVENT), 1)
+	testing.expect_value(t, peer_count(peer, CONN_EVENT), 2)
 }

@@ -116,6 +116,7 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	roots: Trust_Roots
 	s.config.tls.roots = &roots
 	s.config.timeout = 5 * time.Second
+	s.capacities.requests = 4
 	s.capacities.connections_per_origin = 3
 	s.allocator = context.allocator
 	allow := proc(_: string, _: []net.Endpoint, _: rawptr) -> bool {
@@ -144,6 +145,9 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	testing.expect(t, .H3 not_in built.protocols)
 	testing.expect_value(t, built.dial_timeout, 5 * time.Second)
 	testing.expect_value(t, built.max_connections, 3)
+	testing.expect_value(t, built.max_queued, 4)
+	testing.expect_value(t, built.body_idle_timeout, async.CLIENT_BODY_IDLE_OFF)
+	testing.expect_value(t, built.http1.max_drain_bytes, async.H1_DRAIN_OFF)
 	testing.expect(t, s.system_roots == nil)
 	testing.expect(t, s.h3_pool == nil)
 
