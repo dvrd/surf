@@ -366,11 +366,7 @@ Upload_Runtime :: struct {
 }
 
 upload_runtime_start :: proc(t: ^testing.T, u: ^Upload_Runtime) -> bool {
-	if !testing.expect_value(
-		t,
-		async.init(&u.r, {workers = 1, task_capacity = 16, io_capacity = 64}).kind,
-		.None,
-	) {
+	if !testing.expect(t, async.init(&u.r, {workers = 1, task_capacity = 16, io_capacity = 64}) == nil) {
 		return false
 	}
 
@@ -383,7 +379,7 @@ upload_runtime_start :: proc(t: ^testing.T, u: ^Upload_Runtime) -> bool {
 		return false
 	}
 
-	if !testing.expect_value(t, async.start(&u.r).kind, .None) {
+	if !testing.expect(t, async.start(&u.r) == nil) {
 		return false
 	}
 

@@ -2424,6 +2424,29 @@ finish_sha :: proc(ctx: ^sha2.Context_256, dst: []u8) -> int {
 	return hex_encode(dst, raw[:])
 }
 
+// first pattern bytes, then a second member whose pattern starts again at 0.
+digest_pattern_pair :: proc(first, second: int, dst: []u8) -> int {
+	ctx: sha2.Context_256
+	sha2.init_256(&ctx)
+	block: [SCRATCH]u8
+
+	for at := 0; at < first; {
+		n := min(SCRATCH, first - at)
+		pattern_at(block[:n], at)
+		sha2.update(&ctx, block[:n])
+		at += n
+	}
+
+	for at := 0; at < second; {
+		n := min(SCRATCH, second - at)
+		pattern_at(block[:n], at)
+		sha2.update(&ctx, block[:n])
+		at += n
+	}
+
+	return finish_sha(&ctx, dst)
+}
+
 digest_pattern :: proc(size: int, dst: []u8) -> int {
 	ctx: sha2.Context_256
 	sha2.init_256(&ctx)
@@ -2959,9 +2982,12 @@ prepare_compressed :: proc(f: ^Fixture) {
 	case "gzip-trailing":
 		append(&payload, 'x')
 	case "gzip-members":
+		// A second member is part of the body. Its pattern starts again at 0.
 		extra := gzip_payload(31, false, false)
 		append(&payload, ..extra[:])
 		delete(extra)
+		f.decoded = f.size + 31
+		f.body_sha_n = digest_pattern_pair(f.size, 31, f.body_sha[:])
 	case "gzip-fhcrc", "gzip-fhcrc-invalid":
 		payload = with_header_crc(payload)
 		if f.mode == "gzip-fhcrc-invalid" {

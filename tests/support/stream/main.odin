@@ -130,7 +130,6 @@ extended_correctness_budget :: proc(f: ^Fixture) -> bool {
 is_error :: proc(mode: string) -> bool {
 	return(
 		strings.has_prefix(mode, "chunk-") ||
-		mode == "conflicting-framing" ||
 		mode == "short-length" ||
 		strings.has_prefix(mode, "coding-") ||
 		mode == "gzip-crc" ||
@@ -138,7 +137,6 @@ is_error :: proc(mode: string) -> bool {
 		mode == "gzip-size" ||
 		mode == "gzip-truncated" ||
 		mode == "gzip-trailing" ||
-		mode == "gzip-members" ||
 		mode == "gzip-fhcrc-invalid" ||
 		mode == "gzip-encoded-limit" ||
 		mode == "gzip-decoded-limit" ||
@@ -249,7 +247,7 @@ upload_chunk :: proc(f: ^Fixture, size: int, offset: int) -> surf.Body_Chunk {
 	}
 
 	result, error := owned.take_custom(&bytes, size, upload_release, &f.upload)
-	assert(error.kind == .None && bytes == nil)
+	assert(error == nil && bytes == nil)
 	f.evidence.source_created += 1
 
 	return surf.body_chunk_from(result)
@@ -284,8 +282,8 @@ initialize :: proc(f: ^Fixture) {
 	f.runtime = new(async.Runtime, f.allocator)
 	f.client = new(surf.Client, f.allocator)
 	assert(
-		async.init(f.runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = f.allocator}).kind ==
-		.None,
+		async.init(f.runtime, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = f.allocator}) ==
+		nil,
 	)
 
 	if f.encrypted {
@@ -361,6 +359,16 @@ check_payload :: proc(f: ^Fixture, bytes: []u8) {
 
 		if f.mode == "gzip-amplification" {
 			expected = 'A'
+		}
+
+		if f.mode == "gzip-members" {
+			member := int(offset)
+			if member >= f.size {
+				member -= f.size
+				assert(member < 31)
+			}
+
+			expected = pattern_byte(u64(member))
 		}
 
 		if is_upload(f.mode) || strings.has_prefix(f.mode, "redirect") {
@@ -471,7 +479,7 @@ submit :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	}
 
 	if f.mode != "upload-backing" {
-		assert(async.start(f.runtime).kind == .None)
+		assert(async.start(f.runtime) == nil)
 	}
 
 	if f.mode == "allocation-head-fields" {
@@ -540,7 +548,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 		assert(status == .Backpressure && error.kind == .None && surf.body_chunk_valid(&chunks[2]))
 		f.evidence.source_rejected += 1
 		f.evidence.credit_preserved = true
-		assert(async.start(f.runtime).kind == .None)
+		assert(async.start(f.runtime) == nil)
 		started := time.tick_now()
 
 		for {
@@ -913,8 +921,8 @@ cleanup :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 
 	assert(surf.client_destroy(f.client).kind == .None)
 	async.shutdown(f.runtime)
-	assert(async.join(f.runtime).kind == .None)
-	assert(async.destroy(f.runtime).kind == .None)
+	assert(async.join(f.runtime) == nil)
+	assert(async.destroy(f.runtime) == nil)
 	mem.free(f.client, f.allocator)
 	mem.free(f.runtime, f.allocator)
 	f.client = nil
@@ -986,7 +994,7 @@ buffered :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 		{method = .GET, url = fmt.tprintf("%s://127.0.0.1:%d/start", scheme, endpoint.port)},
 	)
 	assert(error.kind == .None)
-	assert(async.start(f.runtime).kind == .None)
+	assert(async.start(f.runtime) == nil)
 	completion(f, handle)
 	response: surf.Response
 	error = surf.client_take(f.client, handle, &response)

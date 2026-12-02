@@ -146,10 +146,10 @@ main :: proc() {
 
 	runtime: async.Runtime
 	assert(
-		async.init(&runtime, {workers = 1, task_capacity = 8, io_capacity = 64, allocator = allocator}).kind ==
-		.None,
+		async.init(&runtime, {workers = 1, task_capacity = 8, io_capacity = 64, allocator = allocator}) ==
+		nil,
 	)
-	assert(async.start(&runtime).kind == .None)
+	assert(async.start(&runtime) == nil)
 	owned: surf.Client
 	assert(surf.client_init(&owned, &runtime, {http = config}, allocator).kind == .None)
 	handle, submitted := surf.client_submit(&owned, {method = .GET, url = url(&server, "/owned")})
@@ -183,8 +183,8 @@ main :: proc() {
 
 	assert(surf.client_destroy(&owned).kind == .None)
 	async.shutdown(&runtime)
-	assert(async.join(&runtime).kind == .None)
-	assert(async.destroy(&runtime).kind == .None)
+	assert(async.join(&runtime) == nil)
+	assert(async.destroy(&runtime) == nil)
 	assert(
 		track.current_memory_allocated == 0 &&
 		len(track.allocation_map) == 0 &&

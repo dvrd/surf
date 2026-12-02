@@ -48,3 +48,129 @@ alt_svc_is_kept_per_origin_port :: proc(t: ^testing.T) {
 	port, ok = alt_svc_lookup(&cache, "localhost", now, 443)
 	testing.expect(t, ok && port == 9444)
 }
+
+FUZZ_ALT_SVC_PIECES := []string {
+	"h3=\"",
+	"h3",
+	"=",
+	"\"",
+	":",
+	";",
+	",",
+	" ",
+	"ma=",
+	"ma",
+	"h2=\":443\"",
+	"clear",
+	"persist=1",
+	"0",
+	"1",
+	"9",
+	"443",
+	"65535",
+	"65536",
+	"99999999999999999999",
+	"-",
+	"\x00",
+	"\xff",
+}
+
+@(test)
+alt_svc_h3_accepts_a_port_without_a_colon_and_caps_ma :: proc(t: ^testing.T) {
+	port, ma, ok := alt_svc_h3("h3=\"443\"; ma=60")
+	testing.expect(t, ok && port == 443 && ma == 60)
+
+	_, _, ok = alt_svc_h3("h3=\":443\"")
+	testing.expect(t, !ok)
+	_, _, ok = alt_svc_h3("h3=\":0\"; ma=60")
+	testing.expect(t, !ok)
+	_, _, ok = alt_svc_h3("h3=\":65536\"; ma=60")
+	testing.expect(t, !ok)
+	_, _, ok = alt_svc_h3("h3=\":44a\"; ma=60")
+	testing.expect(t, !ok)
+	_, _, ok = alt_svc_h3("h3=\":443\"; ma=0")
+	testing.expect(t, !ok)
+
+	now := time.now()
+	cache: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&cache, "example.com", "h3=\":443\"; ma=999999999", true, true, now))
+	testing.expect(
+		t,
+		cache.slots[0].expires == time.time_add(now, time.Duration(ALT_SVC_MAX_AGE) * time.Second),
+	)
+}
+
+@(test)
+alt_svc_replaces_the_oldest_host_and_matches_it_exactly :: proc(t: ^testing.T) {
+	cache: Alt_Svc_Cache
+	now := time.now()
+	value := "h3=\":443\"; ma=60"
+	testing.expect(t, !alt_svc_note(&cache, "", value, true, true, now))
+
+	long: [257]u8
+	for &byte in long {
+		byte = 'a'
+	}
+	testing.expect(t, !alt_svc_note(&cache, string(long[:]), value, true, true, now))
+
+	port, ok := alt_svc_lookup(nil, "example.com", now)
+	testing.expect(t, !ok && port == 0)
+
+	testing.expect(t, alt_svc_note(&cache, "Example.com", value, true, true, now))
+	_, ok = alt_svc_lookup(&cache, "example.com", now)
+	testing.expect(t, !ok)
+	port, ok = alt_svc_lookup(&cache, "Example.com", now)
+	testing.expect(t, ok && port == 443)
+
+	fresh: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&fresh, "a.example", "h3=\":1\"; ma=60", true, true, now))
+	testing.expect_value(t, fresh.next, 1)
+	testing.expect(t, alt_svc_note(&fresh, "a.example", "h3=\":2\"; ma=60", true, true, now))
+	testing.expect_value(t, fresh.next, 1)
+	port, ok = alt_svc_lookup(&fresh, "a.example", now)
+	testing.expect(t, ok && port == 2)
+
+	hosts := []string{"h0.example", "h1.example", "h2.example", "h3.example", "h4.example"}
+	replaced: Alt_Svc_Cache
+
+	for host, i in hosts {
+		advertised := "h3=\":443\"; ma=60"
+		testing.expect(t, alt_svc_note(&replaced, host, advertised, true, true, now, 100 + i))
+	}
+
+	testing.expect_value(t, replaced.next, 5)
+	_, ok = alt_svc_lookup(&replaced, "h0.example", now, 100)
+	testing.expect(t, !ok)
+	port, ok = alt_svc_lookup(&replaced, "h4.example", now, 104)
+	testing.expect(t, ok && port == 443)
+
+	zero: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&zero, "example.com", value, true, true, now, 0))
+	port, ok = alt_svc_lookup(&zero, "example.com", now, 443)
+	testing.expect(t, ok && port == 443)
+	port, ok = alt_svc_lookup(&zero, "example.com", now, 0)
+	testing.expect(t, ok && port == 443)
+	_, ok = alt_svc_lookup(&zero, "example.com", now, 8443)
+	testing.expect(t, !ok)
+}
+
+@(test)
+fuzz_alt_svc_h3_stays_in_range :: proc(t: ^testing.T) {
+	buffer: [FUZZ_INPUT_MAX]u8
+
+	for _ in 0 ..< FUZZ_ROUNDS {
+		value := fuzz_input(buffer[:], FUZZ_ALT_SVC_PIECES)
+		port, ma, ok := alt_svc_h3(value)
+
+		if ok {
+			in_range := port >= 1 && port <= 65535 && ma >= 1 && ma <= ALT_SVC_MAX_AGE
+			testing.expectf(t, in_range, "seed %v: %q gave port %v ma %v", t.seed, value, port, ma)
+		} else {
+			testing.expectf(t, port == 0, "seed %v: %q refused with port %v", t.seed, value, port)
+		}
+
+		if testing.failed(t) {
+			return
+		}
+	}
+}

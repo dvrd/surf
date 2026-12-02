@@ -84,8 +84,8 @@ main :: proc() {
 	fd_before := fd_count()
 	r: async.Runtime
 	assert(
-		async.init(&r, {workers = 1, task_capacity = 4, io_capacity = 64, allocator = allocator}).kind ==
-		.None,
+		async.init(&r, {workers = 1, task_capacity = 4, io_capacity = 64, allocator = allocator}) ==
+		nil,
 	)
 	c: surf.Client
 	config := surf.Client_Config {
@@ -142,7 +142,7 @@ main :: proc() {
 	if warmup_case {
 		// Only the first origin is set up before the timed request's cutoff is
 		// chosen; every later hop's TLS setup spends the cutoff.
-		assert(async.start(&r).kind == .None)
+		assert(async.start(&r) == nil)
 		warmup_url := fmt.tprintf("https://127.0.0.1:%d/warmup", endpoint.port)
 		warmup_handle, warmup_error := surf.client_submit(&c, {url = warmup_url})
 		assert(warmup_error.kind == .None)
@@ -214,7 +214,7 @@ main :: proc() {
 	started := time.tick_now()
 
 	if !warmup_case {
-		assert(async.start(&r).kind == .None)
+		assert(async.start(&r) == nil)
 	}
 
 	held_stage := surf.Request_Stage.Queued
@@ -344,8 +344,8 @@ main :: proc() {
 	assert(!late)
 	assert(surf.client_destroy(&c).kind == .None)
 	async.shutdown(&r)
-	assert(async.join(&r).kind == .None)
-	assert(async.destroy(&r).kind == .None)
+	assert(async.join(&r) == nil)
+	assert(async.destroy(&r) == nil)
 	surf.trust_roots_destroy(&roots)
 	assert(fd_count() == fd_before)
 	response_status := response.status

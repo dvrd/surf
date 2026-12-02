@@ -286,6 +286,17 @@ validate :: proc(mode: string, size: int, encrypted: bool, native, peer: json.Va
 		if reason := validate_upload(mode, size, native, peer); reason != "" {
 			return reason
 		}
+	} else if mode == "gzip-members" {
+		// The second member is 31 pattern bytes and is part of the body.
+		if !support.eq_int(native, "bytes", size + 31) ||
+		   !same_string(native, "sha256", peer, "body_sha256") {
+			return "gzip members"
+		}
+	} else if mode == "conflicting-framing" {
+		// Transfer-Encoding overrides Content-Length, so the empty chunk is the body.
+		if !support.eq_int(native, "status", 200) || !support.eq_int(native, "bytes", 0) {
+			return "conflicting framing"
+		}
 	} else if strings.has_prefix(mode, "redirect") {
 		if !support.eq_int(native, "bytes", 2) || !support.eq_int(native, "status", 200) {
 			return "redirect"
@@ -536,7 +547,6 @@ is_error :: proc(mode: string) -> bool {
 	     "allocation-head-fields",
 	     "chunk-missing-terminal",
 	     "chunk-trailer-invalid",
-	     "conflicting-framing",
 	     "timeout",
 	     "cancel",
 	     "upload-short",
@@ -551,7 +561,6 @@ is_error :: proc(mode: string) -> bool {
 	     "gzip-size",
 	     "gzip-truncated",
 	     "gzip-trailing",
-	     "gzip-members",
 	     "gzip-encoded-limit",
 	     "gzip-decoded-limit",
 	     "gzip-amplification",
@@ -581,8 +590,6 @@ decoder_detail :: proc(mode: string) -> (string, bool) {
 		return "Truncated", true
 	case "gzip-trailing":
 		return "Trailing_Data", true
-	case "gzip-members":
-		return "Member_Limit", true
 	}
 	return "", false
 }

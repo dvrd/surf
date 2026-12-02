@@ -238,8 +238,8 @@ main :: proc() {
 	allocator := mem.tracking_allocator(&track)
 	r: async.Runtime
 	assert(
-		async.init(&r, {workers = 1, task_capacity = 2, io_capacity = 8, allocator = allocator}).kind ==
-		.None,
+		async.init(&r, {workers = 1, task_capacity = 2, io_capacity = 8, allocator = allocator}) ==
+		nil,
 	)
 	p := Backing {
 		allocator = allocator,
@@ -261,7 +261,7 @@ main :: proc() {
 	}
 
 	assert(surf.client_init(c, &r, config, {allocate, &p}).kind == .None)
-	assert(async.start(&r).kind == .None)
+	assert(async.start(&r) == nil)
 	body := "fixed-owned-payload"
 	url := fmt.tprintf("http://127.0.0.1:%d/A", endpoint.port)
 	handle, error := surf.client_submit(c, {method = .POST, url = url, body = transmute([]u8)body})
@@ -352,8 +352,8 @@ main :: proc() {
 	sync.unlock(&p.mu)
 	assert(surf.client_destroy(c).kind == .None)
 	assert(p.header_freed && p.c == nil)
-	assert(async.wait_idle(&r).kind == .None)
-	assert(async.destroy(&r).kind == .None)
+	assert(async.wait_idle(&r) == nil)
+	assert(async.destroy(&r) == nil)
 
 	// The taken response keeps its allocations after the client is gone.
 	if mode != 10 && completion.error.kind == .None {

@@ -214,7 +214,7 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 		ctx.a,
 		{backing = allocator, metadata_allocator = allocator},
 	)
-	assert(created.kind == .None)
+	assert(created == nil)
 	managed := async.budget_allocator(binding)
 	arena: mem.Dynamic_Arena
 	mem.dynamic_arena_init(
@@ -285,7 +285,7 @@ block_cost :: proc(allocator: mem.Allocator) -> u64 {
 		ctx.a,
 		{backing = allocator, metadata_allocator = allocator},
 	)
-	assert(created.kind == .None)
+	assert(created == nil)
 	defer async.budget_binding_release(&binding)
 	managed := async.budget_allocator(binding)
 	before := usage(ctx.root).used.bytes

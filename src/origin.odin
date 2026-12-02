@@ -30,7 +30,7 @@ Origin :: struct {
 // waiting: every origin slot is taken; the request stays queued.
 origin_get :: proc(
 	s: ^Client_State,
-	u: async.Http_URL,
+	u: async.HTTP_URL,
 	decode: bit_set[async.Coding],
 ) -> (
 	origin: ^Origin,
@@ -111,7 +111,7 @@ origin_get :: proc(
 		return nil, false, {kind = .Dial_Failed, phase = .DNS, write_effect = .Not_Sent}
 	}
 
-	if begun := async.client_begin(&o.client, &s.task, origin_config(s, o)); begun.kind != .None {
+	if begun := async.client_begin(&o.client, &s.task, origin_config(s, o)); begun != nil {
 		origin_free(s, o)
 		return nil, false, {
 			kind = .Invalid_Config,
@@ -145,12 +145,22 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 		setup = effective_timeout(s.config)
 	}
 
+	// Config.timeout already bounds the exchange. Zero would add a 30s silence
+	// cap, and a zero queue would cap waiters at 1024 under the slot count.
 	config := async.Client_Config {
 		dial = {host = o.dial_host, port = o.port, nameservers = servers},
 		dial_timeout = setup,
 		protocols = {.HTTP1, .H2},
 		max_connections = s.capacities.connections_per_origin,
-		http1 = {max_response_body_bytes = limit, decode = o.decode},
+		max_queued = s.capacities.requests,
+		body_idle_timeout = async.CLIENT_BODY_IDLE_OFF,
+		// An exchange destroyed before its body is read closes the connection.
+		// Zero would drain a buffered body and reuse it.
+		http1 = {
+			max_response_body_bytes = limit,
+			decode = o.decode,
+			max_drain_bytes = async.H1_DRAIN_OFF,
+		},
 		http2 = {max_response_body_bytes = limit, decode = o.decode},
 		allocator = s.allocator,
 	}
@@ -161,11 +171,13 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 	}
 
 	if o.secure {
+		cache := client_session_cache(s)
 		config.dial.tls = async.Dial_TLS {
-			server_name        = origin_sni(o),
-			roots              = client_roots(s),
-			client_credentials = client_credentials(s),
-			session_cache      = client_session_cache(s),
+			server_name           = origin_sni(o),
+			root_cas              = client_roots(s),
+			certificates          = client_credentials(s),
+			client_session_cache  = cache,
+			remember_tickets      = cache != nil,
 		}
 
 		if origin_h3(s, o) {
@@ -252,10 +264,12 @@ client_h3_pool :: proc(s: ^Client_State) -> ^async.H3_Pool {
 		qpack                   = http3_qpack(s.config.http3_qpack),
 		ecn                     = s.config.http3_ecn,
 		max_response_body_bytes = async.HTTP_MAX_BODY_SIZE,
+		// The exchange deadline bounds a quiet body. Zero would add 30s.
+		body_idle_timeout       = async.CLIENT_BODY_IDLE_OFF,
 		allocator               = s.allocator,
 	}
 
-	if error := async.h3_pool_init(pool, config); error.kind != .None {
+	if error := async.h3_pool_init(pool, config); error != nil {
 		free(pool, s.allocator)
 		return nil
 	}
@@ -288,7 +302,7 @@ origin_close :: proc(s: ^Client_State, o: ^Origin) {
 	o.closing = true
 	// It refuses only an uninitialized client or a call from another task.
 	shut := async.client_shutdown(&o.client, async.deadline_after(s.runtime, CLIENT_CLOSE_TIMEOUT))
-	assert(shut.kind == .None)
+	assert(shut == nil)
 }
 
 // Resumes every origin's client, closes idle ones and frees closed ones.
@@ -299,7 +313,7 @@ origins_resume :: proc(s: ^Client_State, active: int) -> (yield: bool) {
 		if !o.closing && o.active == 0 {
 			if s.closing ||
 			   o.idle_at == {} ||
-			   async.sleep_until_earlier(s.runtime, o.idle_at).kind == .None {
+			   async.sleep_until_earlier(s.runtime, o.idle_at) == nil {
 				origin_close(s, o)
 			}
 		}
@@ -344,19 +358,20 @@ origin_sni :: proc(o: ^Origin) -> string {
 	return string(o.sni_buf[:len(o.host)])
 }
 
-client_roots :: proc(s: ^Client_State) -> ^async.Root_Pool {
+client_roots :: proc(s: ^Client_State) -> ^async.Cert_Pool {
 	if s.config.tls.roots != nil {
 		return &s.config.tls.roots._pool
 	}
 
 	if s.system_roots == nil {
-		pool, allocation := new(async.Root_Pool, s.allocator)
+		pool, allocation := new(async.Cert_Pool, s.allocator)
 		if allocation != nil {
 			return nil
 		}
 
-		if async.root_pool_load_system(pool) != nil {
-			async.root_pool_destroy(pool)
+		added, failure := async.cert_pool_load_system(pool)
+		if failure != nil || !added {
+			async.cert_pool_destroy(pool)
 			free(pool, s.allocator)
 			return nil
 		}
@@ -367,12 +382,15 @@ client_roots :: proc(s: ^Client_State) -> ^async.Root_Pool {
 	return s.system_roots
 }
 
-client_credentials :: proc(s: ^Client_State) -> ^async.Credential_Store {
-	if s.config.tls.client_credentials == nil {
+// The slice borrows Client_Credentials._presented, which the caller keeps for
+// the life of every Client that dials with it.
+client_credentials :: proc(s: ^Client_State) -> []^async.Certificate {
+	credentials := s.config.tls.client_credentials
+	if credentials == nil || credentials._certificate == nil {
 		return nil
 	}
 
-	return s.config.tls.client_credentials._store
+	return credentials._presented[:]
 }
 
 client_session_cache :: proc(s: ^Client_State) -> ^async.Session_Cache {

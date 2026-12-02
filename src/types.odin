@@ -5,7 +5,6 @@ package surf
 // The conversions below are exhaustive switches: a new async value fails
 // surf's build instead of passing through unnamed.
 
-import "core:io"
 import "core:mem"
 import "core:net"
 import "shared:async"
@@ -171,7 +170,7 @@ HTTP3_Qpack :: struct {
 // Trusted roots. Never copy or move it after loading; destroy it after every
 // Config that borrows it.
 Trust_Roots :: struct {
-	_pool: async.Root_Pool,
+	_pool: async.Cert_Pool,
 }
 
 Trust_Roots_Error :: enum {
@@ -185,9 +184,11 @@ Trust_Roots_Error :: enum {
 	Allocation_Failed,
 }
 
-// A client certificate chain and its private key.
+// A client certificate chain and its private key. _presented keeps the slice
+// Dial_TLS.certificates borrows for the life of every Client that uses it.
 Client_Credentials :: struct {
-	_store: ^async.Credential_Store,
+	_certificate: ^async.Certificate,
+	_presented:   [1]^async.Certificate,
 }
 
 Credentials_Error :: enum {
@@ -220,7 +221,9 @@ trust_roots_load_file :: proc(roots: ^Trust_Roots, path: string) -> Trust_Roots_
 		return .Invalid_State
 	}
 
-	return trust_roots_error(async.root_pool_load_file(&roots._pool, path))
+	added, failure := async.cert_pool_load_file(&roots._pool, path)
+
+	return trust_roots_outcome(added, failure)
 }
 
 // PEM certificates in data.
@@ -233,7 +236,9 @@ trust_roots_parse :: proc(
 		return .Invalid_State
 	}
 
-	return trust_roots_error(async.root_pool_parse(&roots._pool, data, allocator))
+	added, failure := async.cert_pool_parse(&roots._pool, data, allocator)
+
+	return trust_roots_outcome(added, failure)
 }
 
 // The platform's trust store.
@@ -242,12 +247,14 @@ trust_roots_load_system :: proc(roots: ^Trust_Roots) -> Trust_Roots_Error {
 		return .Invalid_State
 	}
 
-	return trust_roots_error(async.root_pool_load_system(&roots._pool))
+	added, failure := async.cert_pool_load_system(&roots._pool)
+
+	return trust_roots_outcome(added, failure)
 }
 
 trust_roots_destroy :: proc(roots: ^Trust_Roots) {
 	if roots != nil {
-		async.root_pool_destroy(&roots._pool)
+		async.cert_pool_destroy(&roots._pool)
 	}
 }
 
@@ -267,21 +274,27 @@ client_credentials_from_pem :: proc(
 	Client_Credentials,
 	Credentials_Error,
 ) {
-	store, error := async.credential_store_from_pem(chain_pem, key_pem, allocator)
-	if error.kind != .None {
+	certificate, error := async.certificate_from_pem(chain_pem, key_pem, allocator)
+	if error != nil {
 		return {}, credentials_error(error)
 	}
 
-	return {_store = store}, .None
+	credentials := Client_Credentials {
+		_certificate = certificate,
+	}
+	credentials._presented[0] = certificate
+
+	return credentials, .None
 }
 
 client_credentials_destroy :: proc(credentials: ^Client_Credentials) -> Credentials_Error {
-	if credentials == nil || credentials._store == nil {
+	if credentials == nil || credentials._certificate == nil {
 		return .None
 	}
 
-	error := async.credential_store_destroy(credentials._store)
-	credentials._store = nil
+	error := async.certificate_destroy(credentials._certificate)
+	credentials._certificate = nil
+	credentials._presented[0] = nil
 
 	return credentials_error(error)
 }
@@ -305,10 +318,12 @@ http3_pool_init :: proc(
 		qpack                   = http3_qpack(qpack),
 		ecn                     = ecn,
 		max_response_body_bytes = async.HTTP_MAX_BODY_SIZE,
+		// The exchange deadline bounds a quiet body. Zero would add 30s.
+		body_idle_timeout       = async.CLIENT_BODY_IDLE_OFF,
 		allocator               = allocator,
 	}
 
-	return async.h3_pool_init(&pool._pool, config).kind == .None
+	return async.h3_pool_init(&pool._pool, config) == nil
 }
 
 http3_pool_destroy :: proc(pool: ^HTTP3_Pool) -> bool {
@@ -316,7 +331,7 @@ http3_pool_destroy :: proc(pool: ^HTTP3_Pool) -> bool {
 		return false
 	}
 
-	return async.h3_pool_destroy(&pool._pool).kind == .None
+	return async.h3_pool_destroy(&pool._pool) == nil
 }
 
 // ---- body chunks ----
@@ -350,7 +365,7 @@ body_chunk_copy :: proc(
 	Body_Chunk_Error,
 ) {
 	owned, error := async.owned_copy_bounded(data, limit, allocator)
-	if error.kind != .None {
+	if error != nil {
 		return {}, body_chunk_error(error)
 	}
 
@@ -375,38 +390,39 @@ body_chunk_from :: proc(owned: async.Owned_Chunk) -> Body_Chunk {
 	return {data = owned.data, _owned = owned}
 }
 
-body_chunk_error :: proc(error: async.Owned_Error) -> Body_Chunk_Error {
-	kind: Body_Chunk_Error_Kind
-
-	switch error.kind {
-	case .None:
-		kind = .None
-	case .Invalid_Input:
-		kind = .Invalid_Input
-	case .Limit_Exceeded:
-		kind = .Limit_Exceeded
-	case .Allocation_Failed:
-		kind = .Allocation_Failed
+body_chunk_error :: proc(error: async.Owned_Chunk_Error) -> Body_Chunk_Error {
+	switch cause in error {
+	case async.Owned_Error:
+		switch cause {
+		case .None:
+			return {}
+		case .Invalid_Input:
+			return {kind = .Invalid_Input}
+		case .Limit_Exceeded:
+			return {kind = .Limit_Exceeded}
+		}
+	case mem.Allocator_Error:
+		return {kind = .Allocation_Failed, allocation = cause}
 	}
 
-	return {kind = kind, allocation = error.allocation}
+	return {}
 }
 
 // ---- conversions to async ----
 
-#assert(size_of(Header) == size_of(async.Http_Header))
-#assert(offset_of(Header, name) == offset_of(async.Http_Header, name))
-#assert(offset_of(Header, value) == offset_of(async.Http_Header, value))
+#assert(size_of(Header) == size_of(async.HTTP_Header))
+#assert(offset_of(Header, name) == offset_of(async.HTTP_Header, name))
+#assert(offset_of(Header, value) == offset_of(async.HTTP_Header, value))
 
-headers_async :: proc(headers: []Header) -> []async.Http_Header {
-	return transmute([]async.Http_Header)headers
+headers_async :: proc(headers: []Header) -> []async.HTTP_Header {
+	return transmute([]async.HTTP_Header)headers
 }
 
-headers_from_async :: proc(headers: []async.Http_Header) -> []Header {
+headers_from_async :: proc(headers: []async.HTTP_Header) -> []Header {
 	return transmute([]Header)headers
 }
 
-method_async :: proc(method: Method) -> async.Http_Method {
+method_async :: proc(method: Method) -> async.HTTP_Method {
 	switch method {
 	case .GET:
 		return .GET
@@ -427,7 +443,7 @@ method_async :: proc(method: Method) -> async.Http_Method {
 	return .GET
 }
 
-method_from_async :: proc(method: async.Http_Method) -> Method {
+method_from_async :: proc(method: async.HTTP_Method) -> Method {
 	switch method {
 	case .GET:
 		return .GET
@@ -448,7 +464,7 @@ method_from_async :: proc(method: async.Http_Method) -> Method {
 	return .GET
 }
 
-request_async :: proc(request: Request) -> async.Http_Request {
+request_async :: proc(request: Request) -> async.HTTP_Request {
 	return {
 		method = method_async(request.method),
 		url = request.url,
@@ -464,7 +480,7 @@ http3_qpack :: proc(qpack: HTTP3_Qpack) -> async.H3_Qpack_Config {
 
 // ---- conversions from async ----
 
-http_error_kind :: proc(kind: async.Http_Error_Kind) -> HTTP_Error_Kind {
+http_error_kind :: proc(kind: async.HTTP_Error) -> HTTP_Error_Kind {
 	switch kind {
 	case .None:
 		return .None
@@ -508,8 +524,6 @@ http_error_kind :: proc(kind: async.Http_Error_Kind) -> HTTP_Error_Kind {
 		return .Destination_Undersized
 	case .Overlapping_Buffers:
 		return .Overlapping_Buffers
-	case .Allocation_Failed:
-		return .Allocation_Failed
 	case .Dial_Failed:
 		return .Dial_Failed
 	case .TLS_Failed:
@@ -537,23 +551,25 @@ http_error_kind :: proc(kind: async.Http_Error_Kind) -> HTTP_Error_Kind {
 	return .IO_Failed
 }
 
-// The TLS failure, and the socket error under it when there was one.
-tls_failure :: proc(error: async.TLS_Error) -> (TLS_Failure, net.Network_Error) {
-	switch cause in error {
-	case mem.Allocator_Error:
-		return .Allocation_Failed, nil
-	case io.Error:
-		return .Transport, nil
-	case net.TCP_Send_Error:
-		return .Transport, cause
-	case net.TCP_Recv_Error:
-		return .Transport, cause
-	case net.Dial_Error:
-		return .Transport, cause
+// The TLS failure carried by a root Error. A dial, read or allocator error is
+// not one: those stay on HTTP_Error.network, .transport and .allocation.
+tls_failure :: proc(error: async.Error) -> (TLS_Failure, net.Network_Error) {
+	#partial switch cause in error {
 	case async.TLS_General_Error:
 		return tls_general_failure(cause), nil
-	case tls.Protocol_Error:
+	case async.TLS_Protocol_Error:
 		return tls_alert_failure(cause), nil
+	case async.TLS_IO_Error:
+		if cause == .Handshake_Timeout {
+			return .Deadline_Unsupported, nil
+		}
+
+		return .Transport, nil
+	case async.Certificate_Error:
+		return .Credential_Failed, nil
+	case async.TLS_Client_Error, async.TLS_Hello_Error, async.TLS_Record_Error, async.TLS_Handshake_Error,
+	     async.TLS_Authentication_Error, async.TLS_Cert_Pool_Error, async.TLS_Server_Handshake_Error:
+		return .Invalid_State, nil
 	}
 
 	return .None, nil
@@ -571,6 +587,10 @@ tls_general_failure :: proc(error: async.TLS_General_Error) -> TLS_Failure {
 		return .Client_Certificate_Unsupported
 	case .Invalid_State:
 		return .Invalid_State
+	case .Destination_Undersized:
+		return .Invalid_State
+	case .Invalid_Input:
+		return .Invalid_Config
 	case .Invalid_Config:
 		return .Invalid_Config
 	case .Invalid_Trust_Roots:
@@ -589,8 +609,6 @@ tls_general_failure :: proc(error: async.TLS_General_Error) -> TLS_Failure {
 		return .Clock_Unavailable
 	case .Early_Data_Rejected:
 		return .Early_Data_Rejected
-	case .Credential_Failed:
-		return .Credential_Failed
 	case .Address_Refused:
 		return .Address_Refused
 	}
@@ -663,7 +681,7 @@ tls_alert_failure :: proc(alert: tls.Protocol_Error) -> TLS_Failure {
 	return .General_Alert
 }
 
-budget_failure :: proc(error: async.Budget_Error) -> Budget_Failure {
+budget_failure :: proc(error: async.Budget_Scope_Error) -> Budget_Failure {
 	switch error {
 	case .None:
 		return .None
@@ -725,53 +743,191 @@ decode_failure :: proc(error: async.Coding_Decode_Error) -> Decode_Failure {
 	return .Malformed
 }
 
-trust_roots_error :: proc(error: async.TLS_Error) -> Trust_Roots_Error {
+trust_roots_outcome :: proc(added: bool, error: async.TLS_Error) -> Trust_Roots_Error {
+	if error != nil {
+		if _, allocation := error.(mem.Allocator_Error); allocation {
+			return .Allocation_Failed
+		}
+
+		general, is_general := error.(async.TLS_General_Error)
+		if is_general {
+			switch general {
+			case .Invalid_State:
+				return .Invalid_State
+			case .Limit_Exceeded:
+				return .Limit_Exceeded
+			case .Nonblocking_Socket, .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
+			     .Unsupported_Client_Certificate_Requested, .Destination_Undersized, .Invalid_Input,
+			     .Invalid_Config, .Invalid_Trust_Roots, .Name_Resolution_Failed, .Cancelled,
+			     .Deadline_Unsupported, .Entropy_Unavailable, .Clock_Unavailable, .Early_Data_Rejected,
+			     .Address_Refused:
+				return .Invalid_Roots
+			}
+		}
+
+		return .Invalid_Roots
+	}
+
+	if !added {
+		return .Invalid_Roots
+	}
+
+	return .None
+}
+
+credentials_error :: proc(error: async.TLS_Error) -> Credentials_Error {
 	if error == nil {
 		return .None
 	}
 
-	if _, allocation := error.(mem.Allocator_Error); allocation {
+	#partial switch cause in error {
+	case mem.Allocator_Error:
 		return .Allocation_Failed
-	}
-
-	general, is_general := error.(async.TLS_General_Error)
-	if !is_general {
-		return .Invalid_Roots
-	}
-
-	#partial switch general {
-	case .Invalid_State:
-		return .Invalid_State
-	case .Limit_Exceeded:
-		return .Limit_Exceeded
-	}
-
-	return .Invalid_Roots
-}
-
-credentials_error :: proc(error: async.Credential_Error) -> Credentials_Error {
-	#partial switch error.kind {
-	case .None:
-		return .None
-	case .Invalid_Config:
-		return .Invalid_Config
-	case .Invalid_Input:
-		return .Invalid_Input
-	case .Invalid_Store:
-		return .Invalid_Store
-	case .Invalid_Lease:
-		return .Invalid_Lease
-	case .Allocation_Failed:
-		return .Allocation_Failed
-	case .Closed:
-		return .Closed
-	case .Empty:
-		return .Empty
-	case .Busy:
-		return .Busy
-	case .Capacity:
-		return .Capacity
+	case async.TLS_General_Error:
+		switch cause {
+		case .Invalid_Input:
+			return .Invalid_Input
+		case .Invalid_Config:
+			return .Invalid_Config
+		case .Limit_Exceeded:
+			return .Capacity
+		case .Nonblocking_Socket, .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
+		     .Unsupported_Client_Certificate_Requested, .Invalid_State, .Destination_Undersized,
+		     .Invalid_Trust_Roots, .Name_Resolution_Failed, .Cancelled, .Deadline_Unsupported,
+		     .Entropy_Unavailable, .Clock_Unavailable, .Early_Data_Rejected, .Address_Refused:
+			return .Failed
+		}
+	case async.Certificate_Error:
+		switch cause {
+		case .None:
+			return .None
+		case .Invalid_Limits:
+			return .Invalid_Config
+		case .Invalid_Handle:
+			return .Invalid_Store
+		case .Invalid_Lease:
+			return .Invalid_Lease
+		case .Certificate_Closed:
+			return .Closed
+		case .No_Certificates:
+			return .Empty
+		case .Busy:
+			return .Busy
+		case .Too_Many_Generations, .Identity_Exhausted:
+			return .Capacity
+		case .Input_Limit, .Storage_Limit, .No_Certificate_PEM, .No_Key_PEM, .Key_PEM_Is_Certificate,
+		     .Malformed_PEM, .Malformed_Key, .Unsupported_Key, .Key_Mismatch, .Key_Type_Mismatch:
+			return .Invalid_Input
+		case .Invalid_Index, .Output_Too_Small, .Output_Aliases_Owner, .Signing_Failed,
+		     .Unsupported_Signing_Scheme:
+			return .Failed
+		}
 	}
 
 	return .Failed
+}
+
+// A core:net cause carried by the root Error, as HTTP_Error.network stores it.
+error_network :: proc(error: async.Error) -> net.Network_Error {
+	#partial switch cause in error {
+	case net.Create_Socket_Error:
+		return cause
+	case net.Dial_Error:
+		return cause
+	case net.Listen_Error:
+		return cause
+	case net.Accept_Error:
+		return cause
+	case net.Bind_Error:
+		return cause
+	case net.TCP_Send_Error:
+		return cause
+	case net.UDP_Send_Error:
+		return cause
+	case net.TCP_Recv_Error:
+		return cause
+	case net.UDP_Recv_Error:
+		return cause
+	case net.Socket_Info_Error:
+		return cause
+	case net.Socket_Option_Error:
+		return cause
+	case net.Set_Blocking_Error:
+		return cause
+	case net.Shutdown_Error:
+		return cause
+	case net.Connection_Error:
+		return cause
+	case net.Resolve_Error:
+		return cause
+	}
+
+	return nil
+}
+
+error_allocation :: proc(error: async.Error) -> mem.Allocator_Error {
+	if cause, ok := error.(mem.Allocator_Error); ok {
+		return cause
+	}
+
+	return nil
+}
+
+error_platform :: proc(error: async.Error) -> i32 {
+	if cause, ok := error.(async.Platform_Error); ok {
+		return i32(cause)
+	}
+
+	return 0
+}
+
+runtime_network :: proc(error: async.Runtime_Error) -> net.Network_Error {
+	#partial switch cause in error {
+	case net.Create_Socket_Error:
+		return cause
+	case net.Dial_Error:
+		return cause
+	case net.Listen_Error:
+		return cause
+	case net.Accept_Error:
+		return cause
+	case net.Bind_Error:
+		return cause
+	case net.TCP_Send_Error:
+		return cause
+	case net.UDP_Send_Error:
+		return cause
+	case net.TCP_Recv_Error:
+		return cause
+	case net.UDP_Recv_Error:
+		return cause
+	case net.Socket_Info_Error:
+		return cause
+	case net.Socket_Option_Error:
+		return cause
+	case net.Set_Blocking_Error:
+		return cause
+	case net.Shutdown_Error:
+		return cause
+	case net.Connection_Error:
+		return cause
+	}
+
+	return nil
+}
+
+runtime_allocation :: proc(error: async.Runtime_Error) -> mem.Allocator_Error {
+	if cause, ok := error.(mem.Allocator_Error); ok {
+		return cause
+	}
+
+	return nil
+}
+
+runtime_platform :: proc(error: async.Runtime_Error) -> i32 {
+	if cause, ok := error.(async.Platform_Error); ok {
+		return i32(cause)
+	}
+
+	return 0
 }

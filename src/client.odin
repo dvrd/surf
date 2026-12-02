@@ -175,7 +175,7 @@ Client_State :: struct {
 	h3_pool:        ^async.H3_Pool,
 	// The platform roots, loaded on the first HTTPS origin when Config.tls has
 	// none: async's dial does not load them for nil roots yet.
-	system_roots:   ^async.Root_Pool,
+	system_roots:   ^async.Cert_Pool,
 	own_h3:         bool,
 	read_buffer:    [CLIENT_READ_BYTES]u8,
 	// A request stopped at a step limit with work left: resume without waiting.
@@ -278,7 +278,7 @@ client_init :: proc(
 	s.wake = wake
 	c._self, c._state = c, s
 
-	if error := async.spawn(runtime, &s.task); error.kind != .None {
+	if error := async.spawn(runtime, &s.task); error != nil {
 		c._self, c._state = nil, nil
 		client_state_free(s)
 		return client_runtime_error(error)
@@ -303,13 +303,13 @@ client_start :: proc(
 	}
 
 	if error := async.init(r, {workers = 1, task_capacity = 64, io_capacity = 1024});
-	   error.kind != .None {
+	   error != nil {
 		free(r, allocator)
 		return client_runtime_error(error)
 	}
 
 	if error := client_init(c, r, config, allocator); error.kind != .None {
-		if freed := client_runtime_free(r, allocator); freed.kind != .None {
+		if freed := client_runtime_free(r, allocator); freed != nil {
 			return client_runtime_error(freed)
 		}
 
@@ -318,13 +318,13 @@ client_start :: proc(
 
 	c._state.own_runtime = true
 
-	if error := async.start(r); error.kind != .None {
+	if error := async.start(r); error != nil {
 		s := c._state
 		c._self, c._state = nil, nil
 
 		// The client's task is registered with the runtime, so its state is
 		// freed only once the runtime is gone.
-		if freed := client_runtime_free(r, allocator); freed.kind != .None {
+		if freed := client_runtime_free(r, allocator); freed != nil {
 			return client_runtime_error(freed)
 		}
 
@@ -393,7 +393,7 @@ client_destroy :: proc(c: ^Client) -> Client_Error {
 		async.shutdown(r)
 		joined := async.join(r)
 
-		if freed := client_runtime_free(r, allocator); freed.kind != .None {
+		if freed := client_runtime_free(r, allocator); freed != nil {
 			// Posted again so the next client_destroy does not wait for a task
 			// that has already ended.
 			sync.sema_post(&s.finished_sema)
@@ -403,7 +403,7 @@ client_destroy :: proc(c: ^Client) -> Client_Error {
 		c._self, c._state = nil, nil
 		client_state_free(s)
 
-		if joined.kind != .None {
+		if joined != nil {
 			return client_runtime_error(joined)
 		}
 
@@ -481,8 +481,8 @@ client_resolver_prepare :: proc(s: ^Client_State) -> Client_Error {
 
 // Destroys and frees a runtime client_start made. A runtime that refuses is
 // still live, so it stays allocated.
-client_runtime_free :: proc(r: ^async.Runtime, allocator: mem.Allocator) -> async.Error {
-	if error := async.destroy(r); error.kind != .None {
+client_runtime_free :: proc(r: ^async.Runtime, allocator: mem.Allocator) -> async.Runtime_Error {
+	if error := async.destroy(r); error != nil {
 		return error
 	}
 
@@ -512,7 +512,7 @@ client_state_free :: proc(s: ^Client_State) {
 	if s.own_h3 && s.h3_pool != nil {
 		// Every origin that used the pool is gone, so it has no users left.
 		destroyed := async.h3_pool_destroy(s.h3_pool)
-		assert(destroyed.kind == .None)
+		assert(destroyed == nil)
 		free(s.h3_pool, s.allocator)
 	}
 
@@ -521,7 +521,7 @@ client_state_free :: proc(s: ^Client_State) {
 	}
 
 	if s.system_roots != nil {
-		async.root_pool_destroy(s.system_roots)
+		async.cert_pool_destroy(s.system_roots)
 		free(s.system_roots, s.allocator)
 	}
 
@@ -675,11 +675,11 @@ client_task_done :: proc(data: rawptr) {
 	}
 }
 
-client_runtime_error :: proc(error: async.Error) -> Client_Error {
+client_runtime_error :: proc(error: async.Runtime_Error) -> Client_Error {
 	return {
 		kind = .Error,
-		network = error.network_cause,
-		allocation = error.allocation_cause,
-		system_code = error.system_code,
+		network = runtime_network(error),
+		allocation = runtime_allocation(error),
+		system_code = runtime_platform(error),
 	}
 }

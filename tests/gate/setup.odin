@@ -52,12 +52,13 @@ run_setup :: proc() {
 	dns := start_dns()
 	run_mode(binary, "dns", setup_port_of(dns.socket), cert, "")
 	run_mode(binary, "surf-dns", setup_port_of(dns.socket), cert, "")
-	if dns_count(dns) != 16 {
+	// Eight A queries from core:net, and eight A plus eight AAAA from surf's dial.
+	if dns_count(dns) != 24 {
 		fail(fmt.tprintf("dns requests %d", dns_count(dns)))
 	}
 	set_answer(dns, true, 0)
 	run_mode(binary, "resolve", setup_port_of(dns.socket), cert, "")
-	if dns_count(dns) != 24 {
+	if dns_count(dns) != 32 {
 		fail(fmt.tprintf("resolve requests %d", dns_count(dns)))
 	}
 	run_mode(binary, "dns-tiny", setup_port_of(dns.socket), cert, "")
