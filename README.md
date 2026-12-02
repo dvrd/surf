@@ -20,6 +20,9 @@ ln -s "$PWD/src" ~/dev/oss/Odin/shared/surf    # and shared:async beside it
 import "shared:surf"
 ```
 
+The HTTP/2 gate links `nghttp2`.
+Install it with Homebrew or the system package manager.
+
 ## One request
 
 `execute` runs a request on the calling thread and returns when it has the
