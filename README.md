@@ -56,6 +56,12 @@ deadline applies to the rest of the exchange.
 
 - `timeout` (30 s) bounds DNS, connect, TLS, I/O and redirects together;
   `setup_timeout` bounds connection setup alone.
+- `body_idle_timeout` (off) fails a response body that sends nothing for that
+  long while the caller reads. Time the caller spends not reading does not
+  count.
+- `max_connection_duration` (off) stops giving a pooled TCP connection new
+  requests that long after its dial. The connection closes once its
+  exchanges end.
 - `max_body_size` (8 MiB) bounds every response body, including redirects.
 - `max_redirects` (0, at most 5) follows redirects. A method other than GET,
   including HEAD, PUT and DELETE, follows only 307 and 308. A cross-origin

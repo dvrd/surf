@@ -145,15 +145,22 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 		setup = effective_timeout(s.config)
 	}
 
-	// Config.timeout already bounds the exchange. Zero would add a 30s silence
-	// cap, and a zero queue would cap waiters at 1024 under the slot count.
+	// Config.timeout already bounds the exchange. async's zero would add a 30s
+	// silence cap, and a zero queue would cap waiters at 1024 under the slot
+	// count.
+	body_idle := async.CLIENT_BODY_IDLE_OFF
+	if s.config.body_idle_timeout > 0 {
+		body_idle = s.config.body_idle_timeout
+	}
+
 	config := async.Client_Config {
 		dial = {host = o.dial_host, port = o.port, nameservers = servers},
 		dial_timeout = setup,
 		protocols = {.HTTP1, .H2},
 		max_connections = s.capacities.connections_per_origin,
 		max_queued = s.capacities.requests,
-		body_idle_timeout = async.CLIENT_BODY_IDLE_OFF,
+		body_idle_timeout = body_idle,
+		max_connection_duration = s.config.max_connection_duration,
 		// An exchange destroyed before its body is read closes the connection.
 		// Zero would drain a buffered body and reuse it.
 		http1 = {
