@@ -215,10 +215,17 @@ stream_head_publish :: proc(s: ^Client_State, slot: ^Slot, head: async.Client_Re
 }
 
 stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
+	generation := slot.generation
 	limit := response_limit(s, slot)
 
 	for len(slot.chunks) < s.capacities.response_chunks {
+		sync.unlock(&s.mu)
 		n, error := async.client_exchange_read(&slot.x, s.read_buffer[:])
+		sync.lock(&s.mu)
+
+		if !slot_kept(s, slot, generation) {
+			return false
+		}
 
 		if error == nil {
 			slot.received += u64(n)
@@ -227,7 +234,20 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 				return false
 			}
 
+			sync.unlock(&s.mu)
 			chunk, copied := async.owned_copy_bounded(s.read_buffer[:n], n, s.response_alloc)
+			sync.lock(&s.mu)
+
+			if !slot_still_active(slot, generation) || slot.cancel {
+				if copied == nil {
+					async.owned_destroy(&chunk)
+				}
+			}
+
+			if !slot_kept(s, slot, generation) {
+				return false
+			}
+
 			if copied != nil {
 				copied_error := body_chunk_error(copied)
 				request_fail(

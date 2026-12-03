@@ -134,7 +134,31 @@ request_step :: proc(s: ^Client_State, slot: ^Slot) -> (yield: bool) {
 	return yield
 }
 
+// generation was sampled while s.mu was held. The lock is held again here.
+slot_still_active :: proc(slot: ^Slot, generation: u64) -> bool {
+	return slot.generation == generation && slot.phase == .Active && !slot.released
+}
+
+// False: return from the step. A released slot is left alone; cancel fails it.
+slot_kept :: proc(s: ^Client_State, slot: ^Slot, generation: u64) -> bool {
+	if !slot_still_active(slot, generation) {
+		return false
+	}
+
+	if slot.cancel {
+		request_fail(
+			s,
+			slot,
+			{kind = .IO_Failed, phase = .Cancellation, transport = net.Connection_Error.Cancelled},
+		)
+		return false
+	}
+
+	return true
+}
+
 request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
+	generation := slot.generation
 	u, parse := async.http_url_parse(slot.url)
 	// Refuse before origin_get. A WebSocket URL parses, and origin_get would dial it.
 	if parse != nil || async.http_url_is_websocket(u) {
@@ -146,7 +170,14 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		return false
 	}
 
+	sync.unlock(&s.mu)
 	origin, waiting, error := origin_get(s, u, slot.decode)
+	sync.lock(&s.mu)
+
+	if !slot_kept(s, slot, generation) {
+		return false
+	}
+
 	if error.kind != .None {
 		request_fail(s, slot, error)
 		return false
@@ -185,13 +216,40 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		}
 	}
 
-	if begun := async.client_exchange_begin(
+	sync.unlock(&s.mu)
+	begun := async.client_exchange_begin(
 		&origin.client,
 		&slot.x,
 		&slot.request,
 		length,
 		slot.deadline,
-	); begun != nil {
+	)
+	sync.lock(&s.mu)
+
+	if !slot_still_active(slot, generation) {
+		// Not live yet, so a later request_fail will not destroy this exchange.
+		if begun == nil && slot.generation == generation && slot.phase == .Active && !slot.x_live {
+			async.client_exchange_destroy(&slot.x)
+		}
+
+		return false
+	}
+
+	if slot.cancel {
+		if begun == nil {
+			slot.x_live, slot.origin, slot.parsed = true, origin, u
+			origin.active += 1
+		}
+
+		request_fail(
+			s,
+			slot,
+			{kind = .IO_Failed, phase = .Cancellation, transport = net.Connection_Error.Cancelled},
+		)
+		return false
+	}
+
+	if begun != nil {
 		request_fail(s, slot, begin_error(slot, begun))
 		return false
 	}
@@ -207,6 +265,7 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 }
 
 request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
+	generation := slot.generation
 	total: i64 = 0
 
 	switch slot.upload {
@@ -217,12 +276,14 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	case .None:
 	}
 
+	writes := 0
+
 	for slot.written < total {
-		if stop, advanced := upload_interrupted(s, slot); stop {
+		if stop, advanced := upload_interrupted(s, slot, generation); stop {
 			return advanced
 		}
 
-		data, ready := upload_data(s, slot, total)
+		data, ready := upload_data(s, slot, total, generation)
 		if slot.phase != .Active {
 			return false
 		}
@@ -231,7 +292,18 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 			return false
 		}
 
+		if len(data) > CLIENT_READ_BYTES {
+			data = data[:CLIENT_READ_BYTES]
+		}
+
+		sync.unlock(&s.mu)
 		n, error := async.client_exchange_write(&slot.x, data)
+		sync.lock(&s.mu)
+
+		if !slot_kept(s, slot, generation) {
+			return false
+		}
+
 		if error == .Pending {
 			request_stage_update(slot)
 
@@ -249,10 +321,23 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		upload_advance(slot, n)
 		slot.written += i64(n)
 		request_stage_update(slot)
+		writes += 1
+
+		if writes == CLIENT_BODY_STEP_LIMIT {
+			s.step_yield = true
+			return false
+		}
 	}
 
 	if !slot.finished {
+		sync.unlock(&s.mu)
 		error := async.client_exchange_finish(&slot.x)
+		sync.lock(&s.mu)
+
+		if !slot_kept(s, slot, generation) {
+			return false
+		}
+
 		if error == .Pending {
 			request_stage_update(slot)
 			return false
@@ -273,13 +358,28 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 
 // The upload stops early when the server already answered (read its response)
 // or the producer failed. advanced: go on to the next step now.
-upload_interrupted :: proc(s: ^Client_State, slot: ^Slot) -> (stop: bool, advanced: bool) {
+upload_interrupted :: proc(
+	s: ^Client_State,
+	slot: ^Slot,
+	generation: u64,
+) -> (
+	stop: bool,
+	advanced: bool,
+) {
 	if slot.upload == .Queue && slot.queue_finished && slot.queue_error != nil {
 		request_fail(s, slot, {kind = .IO_Failed, phase = .Write, source_io = slot.queue_error})
 		return true, false
 	}
 
-	if _, error := async.client_exchange_head(&slot.x); error == nil {
+	sync.unlock(&s.mu)
+	_, error := async.client_exchange_head(&slot.x)
+	sync.lock(&s.mu)
+
+	if !slot_kept(s, slot, generation) {
+		return true, false
+	}
+
+	if error == nil {
 		slot.stage = .Reading
 		slot.step = .Head
 		return true, true
@@ -289,7 +389,15 @@ upload_interrupted :: proc(s: ^Client_State, slot: ^Slot) -> (stop: bool, advanc
 }
 
 // The bytes to write next. ready false: wait for the producer.
-upload_data :: proc(s: ^Client_State, slot: ^Slot, total: i64) -> (data: []u8, ready: bool) {
+upload_data :: proc(
+	s: ^Client_State,
+	slot: ^Slot,
+	total: i64,
+	generation: u64,
+) -> (
+	data: []u8,
+	ready: bool,
+) {
 	switch slot.upload {
 	case .Body:
 		return slot.body[slot.written:], true
@@ -299,7 +407,14 @@ upload_data :: proc(s: ^Client_State, slot: ^Slot, total: i64) -> (data: []u8, r
 		}
 
 		want := int(min(i64(len(slot.buffer)), total - slot.written))
+		sync.unlock(&s.mu)
 		n, error := io.read(slot.source.stream, slot.buffer[:want])
+		sync.lock(&s.mu)
+
+		if !slot_kept(s, slot, generation) {
+			return nil, false
+		}
+
 		if n > want {
 			request_fail(s, slot, {kind = .IO_Failed, phase = .Write, source_io = .Unknown})
 			return nil, false
@@ -383,7 +498,15 @@ request_stage_update :: proc(slot: ^Slot) {
 }
 
 request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
+	generation := slot.generation
+	sync.unlock(&s.mu)
 	head, error := async.client_exchange_head(&slot.x)
+	sync.lock(&s.mu)
+
+	if !slot_kept(s, slot, generation) {
+		return false
+	}
+
 	if error == .Pending {
 		return false
 	}
@@ -463,8 +586,15 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		return false
 	}
 
-	if failure := response_head_copy(&slot.response, head.status, head.headers, s.response_alloc);
-	   failure.kind != .None {
+	sync.unlock(&s.mu)
+	failure := response_head_copy(&slot.response, head.status, head.headers, s.response_alloc)
+	sync.lock(&s.mu)
+
+	if !slot_kept(s, slot, generation) {
+		return false
+	}
+
+	if failure.kind != .None {
 		request_fail(s, slot, failure)
 		return false
 	}
@@ -479,10 +609,17 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 }
 
 request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
+	generation := slot.generation
 	limit := effective_body_limit(s.config)
 
 	for _ in 0 ..< CLIENT_BODY_STEP_LIMIT {
+		sync.unlock(&s.mu)
 		n, error := async.client_exchange_read(&slot.x, s.read_buffer[:])
+		sync.lock(&s.mu)
+
+		if !slot_kept(s, slot, generation) {
+			return false
+		}
 
 		if error == nil {
 			if len(slot.response.body_storage) + n > limit {
@@ -490,7 +627,15 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 				return false
 			}
 
-			if _, e := append(&slot.response.body_storage, ..s.read_buffer[:n]); e != nil {
+			sync.unlock(&s.mu)
+			_, e := append(&slot.response.body_storage, ..s.read_buffer[:n])
+			sync.lock(&s.mu)
+
+			if !slot_kept(s, slot, generation) {
+				return false
+			}
+
+			if e != nil {
 				request_fail(s, slot, {kind = .Allocation_Failed, allocation = e, phase = .Read})
 				return false
 			}
