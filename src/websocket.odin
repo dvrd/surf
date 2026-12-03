@@ -811,7 +811,7 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 	if slot.url.secure {
 		roots := client_roots(s)
-		if roots == nil {
+		if roots == nil && s.config.tls.roots != nil {
 			refused := WebSocket_Result {
 				error = async.General_Error.Invalid_Config,
 				failure = async.TLS_General_Error.Invalid_Trust_Roots,
