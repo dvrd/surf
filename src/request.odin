@@ -553,7 +553,17 @@ request_fail :: proc(s: ^Client_State, slot: ^Slot, error: HTTP_Error) {
 
 	failure = http_error_classify(failure, .Read, effect, slot.last_status)
 	request_exchange_end(s, slot)
-	response_destroy(&slot.response)
+
+	// A published head stays until the caller takes it. The body buffer is not
+	// part of that head.
+	if slot.stream && slot.head_ready && !slot.head_taken {
+		moved := slot.response.body_storage
+		slot.response.body_storage = nil
+		delete(moved)
+	} else {
+		response_destroy(&slot.response)
+	}
+
 	slot.error = failure
 	slot.phase = .Done
 	slot.stage = .Completed
