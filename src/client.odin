@@ -173,8 +173,9 @@ Client_State :: struct {
 	resolver:       net.Resolver_Snapshot,
 	resolver_ready: bool,
 	h3_pool:        ^async.H3_Pool,
-	// The platform roots, loaded on the first HTTPS origin when Config.tls has
-	// none: async's dial does not load them for nil roots yet.
+	// The pool Surf preloads on the first secure dial when Config.tls.roots
+	// is nil. A nil root_cas on the dial config asks async to load platform
+	// anchors.
 	system_roots:   ^async.Cert_Pool,
 	own_h3:         bool,
 	read_buffer:    [CLIENT_READ_BYTES]u8,
