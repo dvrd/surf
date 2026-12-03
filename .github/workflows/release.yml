@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  checks: read
 
 jobs:
   publish:
@@ -18,7 +19,7 @@ jobs:
       group: surf-main-releases
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -30,6 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -52,6 +54,35 @@ jobs:
           if [[ -z "$(git rev-list -n 1 "$range")" ]]; then
             exit 0
           fi
+
+          # Test surf's job id is test. Publish only after that check succeeds.
+          # A failed, cancelled, or timed out run must not release.
+          deadline=$((SECONDS + 50 * 60))
+          while true; do
+            match=$(gh api --paginate --slurp \
+              "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}/check-runs?per_page=100&filter=all" \
+              | jq -r '([.[] | .check_runs[] | select(.name == "test")] | sort_by([.started_at // "", .id // 0]) | last) as $r | if $r == null then "" else [($r.status // ""), ($r.conclusion // ""), ($r.html_url // "")] | join("|") end')
+            if [[ -n "$match" ]]; then
+              IFS='|' read -r status conclusion url <<< "$match"
+              if [[ "$conclusion" == "success" ]]; then
+                break
+              fi
+              if [[ "$conclusion" == "failure" || "$conclusion" == "cancelled" || "$conclusion" == "timed_out" ]]; then
+                printf '%s\n' "$url"
+                exit 1
+              fi
+            fi
+            if (( SECONDS >= deadline )); then
+              printf '%s\n' "$HEAD_SHA"
+              exit 1
+            fi
+            remaining=$((deadline - SECONDS))
+            if (( remaining > 30 )); then
+              sleep 30
+            else
+              sleep "$remaining"
+            fi
+          done
 
           # Every commit since the last release counts, so a run that failed
           # is finished by the next merge. The largest change wins.
