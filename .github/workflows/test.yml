@@ -38,7 +38,7 @@ jobs:
           path: async
 
       - name: Install dependencies
-        run: brew install llvm go-task
+        run: brew install llvm go-task nghttp2
 
       - name: Build the Odin compiler
         run: cd odin && PATH="$(brew --prefix llvm)/bin:$PATH" ./build_odin.sh release
