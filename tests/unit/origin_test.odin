@@ -93,6 +93,36 @@ origin_policy_refuses_with_the_url_host :: proc(t: ^testing.T) {
 }
 
 @(test)
+origin_policy_stores_the_latest_answer :: proc(t: ^testing.T) {
+	s: Client_State
+	o: Origin
+	o.s = &s
+	o.host = "example.com"
+	endpoint := net.Endpoint {
+		address = net.IP4_Address{8, 8, 8, 8},
+		port    = 443,
+	}
+
+	refuse := proc(_: string, _: []net.Endpoint, _: rawptr) -> bool {
+		return false
+	}
+
+	s.config.address_policy = refuse
+	testing.expect(t, !origin_policy("example.com", {endpoint}, &o))
+	testing.expect(t, o.refused)
+
+	allow := proc(_: string, _: []net.Endpoint, _: rawptr) -> bool {
+		return true
+	}
+
+	s.config.address_policy = allow
+	testing.expect(t, origin_policy("example.com", {endpoint}, &o))
+	testing.expect(t, !o.refused)
+	testing.expect(t, !origin_policy("example.com", {}, &o))
+	testing.expect(t, o.refused)
+}
+
+@(test)
 client_roots_borrows_configured_roots :: proc(t: ^testing.T) {
 	s: Client_State
 	roots: Trust_Roots

@@ -18,7 +18,7 @@ Origin :: struct {
 	port:      int,
 	secure:    bool,
 	decode:    bit_set[async.Coding],
-	// The address policy refused the addresses of a dial.
+	// The last policy answer for this origin, not a sticky refusal.
 	refused:   bool,
 	// Exchanges on this origin.
 	active:    int,
@@ -287,10 +287,7 @@ origin_policy :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> 
 	allowed :=
 		len(addresses) > 0 && config.address_policy(o.host, addresses, config.address_policy_data)
 
-	if !allowed {
-		o.refused = true
-	}
-
+	o.refused = !allowed
 	return allowed
 }
 
