@@ -45,12 +45,8 @@ alt_svc_note :: proc(
 	}
 
 	port, ma, clear, parsed := alt_svc_h3(value)
-	if !clear && (!parsed || ma <= 0) {
+	if !clear && !parsed {
 		return false
-	}
-
-	if ma > ALT_SVC_MAX_AGE {
-		ma = ALT_SVC_MAX_AGE
 	}
 
 	sync.lock(&cache.mu)

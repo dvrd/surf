@@ -347,36 +347,27 @@ origin_free :: proc(s: ^Client_State, o: ^Origin) {
 }
 
 origin_sni :: proc(o: ^Origin) -> string {
-	for i in 0 ..< len(o.host) {
-		c := o.host[i]
-		o.sni_buf[i] = c + 32 if c >= 'A' && c <= 'Z' else c
-	}
-
-	return string(o.sni_buf[:len(o.host)])
+	return sni_lower(o.sni_buf[:], o.host)
 }
 
+// The host in ASCII lowercase, as SNI is sent. buffer holds at least len(host).
+sni_lower :: proc(buffer: []u8, host: string) -> string {
+	for i in 0 ..< len(host) {
+		c := host[i]
+		buffer[i] = c + 32 if c >= 'A' && c <= 'Z' else c
+	}
+
+	return string(buffer[:len(host)])
+}
+
+// Nil asks async's dial for the platform anchors, which it loads once per
+// process.
 client_roots :: proc(s: ^Client_State) -> ^async.Cert_Pool {
 	if s.config.tls.roots != nil {
 		return &s.config.tls.roots._pool
 	}
 
-	if s.system_roots == nil {
-		pool, allocation := new(async.Cert_Pool, s.allocator)
-		if allocation != nil {
-			return nil
-		}
-
-		added, failure := async.cert_pool_load_system(pool)
-		if failure != nil || !added {
-			async.cert_pool_destroy(pool)
-			free(pool, s.allocator)
-			return nil
-		}
-
-		s.system_roots = pool
-	}
-
-	return s.system_roots
+	return nil
 }
 
 // The slice borrows Client_Credentials._presented, which the caller keeps for
