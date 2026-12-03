@@ -2,9 +2,10 @@
 
 An HTTP client for Odin: HTTP/1.1, HTTP/2 and HTTP/3 (opt-in), with TLS,
 redirects, address policies, streaming bodies and WebSocket sessions. It runs
-on `shared:async`, but its API is surf's own: callers build and
-read surf types and never need an async type, except to join a runtime they
-already run.
+on `shared:async`. Callers use surf types. `Config.scope` and
+`Config.allocator_scope` are `async.Budget_Scope`. `Client_Config.notify` is
+an `async.Signal`. Joining a runtime they already run is the other async type
+they pass.
 
 surf is pre-1.0. Until v1.0.0 a breaking change raises the minor version.
 
@@ -19,6 +20,9 @@ ln -s "$PWD/src" ~/dev/oss/Odin/shared/surf    # and shared:async beside it
 ```odin
 import "shared:surf"
 ```
+
+The HTTP/2 gate links `nghttp2`.
+Install it with Homebrew or the system package manager.
 
 ## One request
 
@@ -41,7 +45,10 @@ if error.kind != .None {
 value, found := surf.response_header(&response, "Content-Type")
 ```
 
-`execute_upload` sends a body from an `io.Stream` of a known length.
+`execute_upload` sends a body from an `io.Stream` of a known length. It and a
+queued or sourced body require `max_redirects` of 0, because that body cannot
+be sent again. A blocking `Upload_Source` read runs until it returns. The
+deadline applies to the rest of the exchange.
 
 ## Config
 
@@ -50,15 +57,24 @@ value, found := surf.response_header(&response, "Content-Type")
 - `timeout` (30 s) bounds DNS, connect, TLS, I/O and redirects together;
   `setup_timeout` bounds connection setup alone.
 - `max_body_size` (8 MiB) bounds every response body, including redirects.
-- `max_redirects` (0, at most 5) follows redirects; POST follows only 307 and
-  308.
+- `max_redirects` (0, at most 5) follows redirects. A method other than GET,
+  including HEAD, PUT and DELETE, follows only 307 and 308. A cross-origin
+  redirect is only for GET, and only when every header is Accept,
+  Content-Type, Origin or User-Agent. HTTPS to HTTP is refused.
 - `allow_http` permits `http://` and `ws://`.
-- `tls`: trust roots (nil trusts the platform's), client credentials and a
-  session cache.
+- `tls`: trust roots, client credentials and a session cache. Nil trust roots
+  mean platform anchors for HTTPS and WebSocket.
 - `address_policy` sees the host and the exact addresses before any socket
-  opens; `address_policy_public_only` refuses private and loopback ranges.
-- `http3` opts in to HTTP/3; `alt_svc` lets an Alt-Svc advertisement turn it on
-  per origin.
+  opens. `address_policy_public_only` is the async public-address predicate.
+  One refused address refuses the set, and so does an empty set.
+- `http3` is off unless set. Cleartext is refused. A GET or HEAD with no body
+  falls back to TCP once when nothing was sent. A request with a body is not
+  tried again on TCP.
+- `alt_svc` records an h3 alternative with an empty host after an
+  authenticated TLS response. An authority needs a colon: `h3=":443"` stores
+  and `h3="443"` does not. A non-empty host is ignored. `clear` removes the
+  cached origin. A different port is stored and not used. The choice is made
+  when the origin is created. A decode set is a different origin.
 
 ```odin
 roots: surf.Trust_Roots
@@ -87,6 +103,7 @@ Every failure is an `HTTP_Error`:
   `Not_Sent` means nothing reached the server; `Response_Received` means it
   answered.
 - `status`: the last status seen, also when its body then failed.
+- `provider_code` stays 0 on native failures.
 - `tls_error`, `network`, `transport`, `allocation`, `decoding`, `budget`: the
   cause, when there is one.
 
@@ -126,9 +143,9 @@ There are three ways to run a client:
   `client_close`, wait for `client_quiescent`, and `client_destroy`.
 - `execute` uses a client for one request, then tears it down.
 
-`Client_Config.notify` is an `async.Signal` that wakes whenever a completion,
-a stream event or a WebSocket operation is ready. It is the one wait for
-everything the client does.
+`Client_Config.notify` wakes whenever a completion, a stream event or a
+WebSocket operation is ready. It is the one wait for everything the client
+does.
 
 ## Streaming
 

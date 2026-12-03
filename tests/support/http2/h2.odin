@@ -9,7 +9,6 @@ import "core:mem"
 import "core:strings"
 import "core:time"
 
-@(extra_linker_flags = "-L/opt/homebrew/lib")
 foreign import nghttp2 "system:nghttp2"
 
 Frame_Hd :: struct {

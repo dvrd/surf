@@ -211,7 +211,11 @@ allocate :: proc(
 }
 // Cancels or closes the client when an armed allocation asks for it.
 actor :: proc(p: ^Backing) {
-	sync.sema_wait(&p.act)
+	if !sync.sema_wait_with_timeout(&p.act, 5 * time.Second) {
+		fmt.eprintf("failure fixture: helper timed out waiting for point %d mode %d\n", p.point, p.mode)
+		os.flush(os.stderr)
+		os.exit(1)
+	}
 
 	switch p.mode {
 	case 8:
@@ -221,6 +225,23 @@ actor :: proc(p: ^Backing) {
 	case 10:
 		assert(surf.client_release(p.c, p.handle).kind == .None)
 	}
+}
+
+join_helper :: proc(helper: ^thread.Thread, point, mode: int) {
+	start := time.tick_now()
+
+	for !thread.is_done(helper) {
+		if time.tick_since(start) >= 5 * time.Second {
+			fmt.eprintf("failure fixture: helper still running point %d mode %d\n", point, mode)
+			os.flush(os.stderr)
+			os.exit(1)
+		}
+
+		time.sleep(time.Millisecond)
+	}
+
+	thread.join(helper)
+	thread.destroy(helper)
 }
 
 main :: proc() {
@@ -287,11 +308,13 @@ main :: proc() {
 	assert(os.write_entire_file(fmt.tprintf("%s/release", dir), "go") == nil)
 	completion: surf.Completion
 	response: surf.Response
+	take_kind: string
 
 	if mode == 10 {
-		thread.join(helper)
-		thread.destroy(helper)
-		assert(surf.client_take(c, handle, &response).kind == .Invalid_Handle)
+		join_helper(helper, point, mode)
+		kind := surf.client_take(c, handle, &response).kind
+		assert(kind == .Invalid_Handle)
+		take_kind = fmt.tprintf("%v", kind)
 	} else {
 		for {
 			item, available := surf.client_poll(c)
@@ -308,8 +331,7 @@ main :: proc() {
 		assert(completion.request == handle)
 
 		if helper != nil {
-			thread.join(helper)
-			thread.destroy(helper)
+			join_helper(helper, point, mode)
 		}
 
 		if mode == 9 {
@@ -368,7 +390,7 @@ main :: proc() {
 	assert(os.write_entire_file(fmt.tprintf("%s/done", dir), "done") == nil)
 	fmt.print("{")
 	fmt.printf(
-		"\"point\":%d,\"mode\":%d,\"calls\":%d,\"hits\":%d,\"error\":\"%v\",\"transport\":\"%v\",\"phase\":\"%v\",\"fd_zero\":true,\"header_freed\":true,\"heap_zero\":true,\"sizes\":[",
+		"\"point\":%d,\"mode\":%d,\"calls\":%d,\"hits\":%d,\"error\":\"%v\",\"transport\":\"%v\",\"phase\":\"%v\",\"take\":\"%v\",\"fd_zero\":true,\"header_freed\":true,\"heap_zero\":true,\"sizes\":[",
 		point,
 		mode,
 		count,
@@ -376,6 +398,7 @@ main :: proc() {
 		completion.error.kind,
 		completion.error.transport,
 		completion.error.phase,
+		take_kind,
 	)
 
 	for n in 0 ..< count {

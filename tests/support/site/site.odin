@@ -238,7 +238,22 @@ handler :: proc(
 		return .Done
 	}
 
-	if async.exchange_respond(&a.x, {status = 200, content_length = i64(len(body))}) != nil {
+	head := async.HTTP_Response_Head {
+		status = 200,
+		content_length = i64(len(body)),
+	}
+	alt: [1]async.HTTP_Header
+	value: [64]u8
+
+	if path == "/alt-svc" {
+		alt[0] = {
+			name = "Alt-Svc",
+			value = fmt.bprintf(value[:], "h3=\":%d\"; ma=60", s.port),
+		}
+		head.headers = alt[:]
+	}
+
+	if async.exchange_respond(&a.x, head) != nil {
 		return .Done
 	}
 

@@ -1,11 +1,11 @@
 version: '3'
 
 # ODIN and WEBTOOLS_SHARED still select the compiler and the dependency
-# collection. PACKAGE limits one suite owner (`.` , `async`, `async/exchange`,
-# `async/stream`, or an `integration/...` path). INTERNAL=1 runs only the unit
-# suites. GATE selects one acceptance gate, or all of them. VERBOSE=1 streams
-# each gate's output instead of showing it only when the gate fails. Flags
-# after -- are odin test flags.
+# collection.
+# PACKAGE limits one suite owner (`.` for the unit suite, or a path under `tests/` such as `integration/protocols`).
+# INTERNAL=1 runs only the unit suites. GATE selects one acceptance gate, or
+# all of them. VERBOSE=1 streams each gate's output instead of showing it
+# only when the gate fails. Flags after -- are odin test flags.
 vars:
   ODIN:
     sh: printf '%s' "${ODIN:-odin}"
@@ -29,6 +29,11 @@ tasks:
       SURF_INTERNAL: '{{.INTERNAL}}'
     cmds:
       - '{{.ODIN}} run tools/test -- {{.CLI_ARGS}}'
+
+  vet:
+    desc: 'Match the CI vet; do not run the suites'
+    cmds:
+      - '{{.ODIN}} check src -no-entry-point -vet -warnings-as-errors -collection:shared={{.SHARED}}'
 
   gate:
     desc: 'Stage shared:surf and run the acceptance gates'

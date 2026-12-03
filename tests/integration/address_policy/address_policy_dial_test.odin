@@ -381,6 +381,10 @@ address_policy_public_only_refuses_non_global_ranges :: proc(t: ^testing.T) {
 		"::ffff:224.0.0.1",
 		"::ffff:239.1.1.1",
 		"::ffff:240.0.0.1",
+		"203.0.113.1",
+		"::2",
+		"fec0::1",
+		"64:ff9b:1::",
 	}
 	allowed := [?]string {
 		"1.1.1.1",
@@ -392,11 +396,7 @@ address_policy_public_only_refuses_non_global_ranges :: proc(t: ^testing.T) {
 		"172.32.0.1",
 		"192.169.0.1",
 		"169.255.1.1",
-		"203.0.113.1",
 		"223.255.255.255",
-		"::2",
-		"fec0::1",
-		"64:ff9b:1::",
 		"2001:4860:4860::8888",
 		"::ffff:1.1.1.1",
 		"::ffff:100.63.255.255",
