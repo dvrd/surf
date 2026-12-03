@@ -51,6 +51,16 @@ Config :: struct {
 	// Zero uses the remaining total budget. A positive value bounds DNS+TCP+TLS
 	// together for each new connection, always capped by the total deadline.
 	setup_timeout:       time.Duration,
+	// Zero leaves a response body bounded by timeout alone. A positive value
+	// also fails the request with Deadline_Failed when the body sends no octet
+	// for this long while the caller reads. Time the caller spends not reading
+	// does not count.
+	body_idle_timeout:   time.Duration,
+	// Zero keeps a pooled connection until it closes or idles out. A positive
+	// value stops giving a connection new requests this long after its dial.
+	// The connection closes once its exchanges end. HTTP/3 lanes are not
+	// counted.
+	max_connection_duration: time.Duration,
 	// Empty name_servers reads the system resolver configuration.
 	resolver:            net.Resolver_Options,
 	// Nil allows every resolved address. Called with the URL host, the exact
@@ -150,6 +160,8 @@ config_validate :: proc(c: Config) -> HTTP_Error {
 	   c.max_redirects > async.HTTP_MAX_REDIRECTS ||
 	   c.timeout < 0 ||
 	   c.setup_timeout < 0 ||
+	   c.body_idle_timeout < 0 ||
+	   c.max_connection_duration < 0 ||
 	   c.http3_qpack.blocked_streams < 0 ||
 	   len(c.resolver.name_servers) > DNS_MAX_NAME_SERVERS {
 		return {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}

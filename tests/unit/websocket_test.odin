@@ -2091,24 +2091,43 @@ websocket_stalled_message_times_out_and_idle_session_stays_open :: proc(t: ^test
 }
 
 @(test)
-websocket_http_url_accepts_only_a_websocket_scheme :: proc(t: ^testing.T) {
-	rest, secure, ok := websocket_http_url("wss://example.com/chat")
-	testing.expect(t, ok && secure && rest == "example.com/chat")
-	rest, secure, ok = websocket_http_url("ws://example.com/")
-	testing.expect(t, ok && !secure && rest == "example.com/")
-	rest, secure, ok = websocket_http_url("WS://example.com/")
-	testing.expect(t, ok && !secure && rest == "example.com/")
-	rest, secure, ok = websocket_http_url("WSS://h/")
-	testing.expect(t, ok && secure && rest == "h/")
+websocket_fill_accepts_only_a_websocket_scheme :: proc(t: ^testing.T) {
+	s: Client_State
+	s.allocator = context.allocator
 
-	_, _, ok = websocket_http_url("ws://")
-	testing.expect(t, !ok)
-	_, _, ok = websocket_http_url("wss://")
-	testing.expect(t, !ok)
-	_, _, ok = websocket_http_url("http://example.com/")
-	testing.expect(t, !ok)
-	_, _, ok = websocket_http_url("https://example.com/")
-	testing.expect(t, !ok)
+	Case :: struct {
+		url:    string,
+		ok:     bool,
+		secure: bool,
+		host:   string,
+		port:   int,
+	}
+
+	cases := []Case {
+		{url = "wss://example.com/chat", ok = true, secure = true, host = "example.com", port = 443},
+		{url = "ws://example.com/", ok = true, host = "example.com", port = 80},
+		{url = "WS://example.com/", ok = true, host = "example.com", port = 80},
+		{url = "WSS://h:8443/", ok = true, secure = true, host = "h", port = 8443},
+		{url = "ws://"},
+		{url = "wss://"},
+		{url = "http://example.com/"},
+		{url = "https://example.com/"},
+	}
+
+	for c in cases {
+		slot: WebSocket_Slot
+		filled := websocket_fill(&s, &slot, c.url, {})
+		testing.expectf(t, (filled.kind == .None) == c.ok, "%s: %v", c.url, filled.kind)
+		if c.ok {
+			testing.expect_value(t, slot.url.secure, c.secure)
+			testing.expect_value(t, slot.url.host, c.host)
+			testing.expect_value(t, slot.url.port, c.port)
+		} else {
+			testing.expect_value(t, filled.http.kind, HTTP_Error_Kind.Invalid_URL)
+		}
+
+		websocket_free(&s, &slot)
+	}
 }
 
 @(test)

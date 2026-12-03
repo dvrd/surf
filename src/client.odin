@@ -173,10 +173,6 @@ Client_State :: struct {
 	resolver:       net.Resolver_Snapshot,
 	resolver_ready: bool,
 	h3_pool:        ^async.H3_Pool,
-	// The pool Surf preloads on the first secure dial when Config.tls.roots
-	// is nil. A nil root_cas on the dial config asks async to load platform
-	// anchors.
-	system_roots:   ^async.Cert_Pool,
 	own_h3:         bool,
 	read_buffer:    [CLIENT_READ_BYTES]u8,
 	// A request stopped at a step limit with work left: resume without waiting.
@@ -519,11 +515,6 @@ client_state_free :: proc(s: ^Client_State) {
 
 	if s.resolver_ready {
 		net.resolver_snapshot_destroy(&s.resolver)
-	}
-
-	if s.system_roots != nil {
-		async.cert_pool_destroy(s.system_roots)
-		free(s.system_roots, s.allocator)
 	}
 
 	async.signal_release(&s.wake)

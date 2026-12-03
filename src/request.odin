@@ -983,6 +983,12 @@ exchange_error :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> HTT
 	if tls == .None {
 		tls, carried = tls_failure(error)
 	}
+
+	// async reports a handshake its deadline ended as Internal_Error, with no
+	// alert from the server.
+	if result.kind == .Deadline_Failed && tls == .Internal_Error {
+		tls = .None
+	}
 	result.tls_error = tls
 	if result.transport == nil {
 		result.transport = carried

@@ -21,6 +21,8 @@ config_validate_accepts_zero_and_refuses_bounds :: proc(t: ^testing.T) {
 			{max_redirects = async.HTTP_MAX_REDIRECTS + 1},
 			{timeout = -time.Second},
 			{setup_timeout = -time.Second},
+			{body_idle_timeout = -time.Second},
+			{max_connection_duration = -time.Second},
 			{http3_qpack = {blocked_streams = -1}},
 			{resolver = {name_servers = servers[:]}},
 		}) {

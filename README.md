@@ -56,6 +56,12 @@ deadline applies to the rest of the exchange.
 
 - `timeout` (30 s) bounds DNS, connect, TLS, I/O and redirects together;
   `setup_timeout` bounds connection setup alone.
+- `body_idle_timeout` (off) fails a response body that sends nothing for that
+  long while the caller reads. Time the caller spends not reading does not
+  count.
+- `max_connection_duration` (off) stops giving a pooled TCP connection new
+  requests that long after its dial. The connection closes once its
+  exchanges end.
 - `max_body_size` (8 MiB) bounds every response body, including redirects.
 - `max_redirects` (0, at most 5) follows redirects. A method other than GET,
   including HEAD, PUT and DELETE, follows only 307 and 308. A cross-origin
@@ -154,7 +160,10 @@ does.
 `client_stream_next`, without buffering it. With `Stream_Options.upload_length`
 the request body is pushed the same way: `client_upload_submit` takes
 `Body_Chunk`s, then `client_upload_finish`. `Backpressure` means retry after
-the next notify.
+the next notify. `Stream_Options.decoding` is a set of `.Gzip` and `.Brotli`.
+Each one is advertised in Accept-Encoding and decoded before
+`client_stream_next` hands the body out. A request that sets its own
+Accept-Encoding is not decoded.
 
 ```odin
 chunk, copied := surf.body_chunk_copy(data, len(data))
