@@ -180,6 +180,10 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 		if !support.eq_string(native, "error", "None") || !two {
 			return 0, "close"
 		}
+	case 10:
+		if !support.eq_string(native, "take", "Invalid_Handle") {
+			return 0, "release"
+		}
 	}
 	return 0, ""
 }

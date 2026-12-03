@@ -40,8 +40,29 @@ jobs:
       - name: Install dependencies
         run: brew install llvm go-task nghttp2
 
+      # build_odin.sh release writes odin/odin and links Homebrew LLVM.
+      # It does not produce odin/dist or download LLVM into odin/vendor.
+      # No restore-keys, so a cache from another ODIN_COMMIT is not reused.
+      - name: Restore the Odin compiler
+        id: odin-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: odin/odin
+          key: odin-${{ runner.os }}-${{ hashFiles('ODIN_COMMIT') }}
+
       - name: Build the Odin compiler
-        run: cd odin && PATH="$(brew --prefix llvm)/bin:$PATH" ./build_odin.sh release
+        run: |
+          if [ -x odin/odin ]; then
+            exit 0
+          fi
+          cd odin && PATH="$(brew --prefix llvm)/bin:$PATH" ./build_odin.sh release
+
+      - name: Save the Odin compiler
+        if: steps.odin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: odin/odin
+          key: ${{ steps.odin-cache.outputs.cache-primary-key }}
 
       - name: Stage the shared collection
         run: |
@@ -57,4 +78,4 @@ jobs:
         run: WEBTOOLS_SHARED="$RUNNER_TEMP/shared" ODIN="$GITHUB_WORKSPACE/odin/odin" task test
 
       - name: Run the acceptance gates
-        run: WEBTOOLS_SHARED="$RUNNER_TEMP/shared" ODIN="$GITHUB_WORKSPACE/odin/odin" task gate
+        run: WEBTOOLS_SHARED="$RUNNER_TEMP/shared" ODIN="$GITHUB_WORKSPACE/odin/odin" task gate VERBOSE=1

@@ -161,7 +161,7 @@ run_gate :: proc(binary, name: string, staged: Staged, width: int) -> Gate_Resul
 	}
 
 	if !result.passed && !gate_verbose {
-		show_tail(log, FAILURE_TAIL)
+		show_tail(log, 0)
 	}
 
 	return result
