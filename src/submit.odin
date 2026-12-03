@@ -549,10 +549,16 @@ submit :: proc(
 		return {}, {kind = .Request_Error, http = failure}
 	}
 
+	prepared, prepared_error := slot_prepare(s, request, options)
+	if prepared_error.kind != .None {
+		return {}, prepared_error
+	}
+
 	sync.lock(&s.mu)
 
 	if s.closing || s.finished {
 		sync.unlock(&s.mu)
+		slot_prepared_free(s, &prepared)
 		return {}, {kind = .Closed}
 	}
 
@@ -567,14 +573,11 @@ submit :: proc(
 
 	if slot == nil {
 		sync.unlock(&s.mu)
+		slot_prepared_free(s, &prepared)
 		return {}, {kind = .Capacity}
 	}
 
-	if error := slot_fill(s, slot, request, options); error.kind != .None {
-		slot_clear(s, slot)
-		sync.unlock(&s.mu)
-		return {}, error
-	}
+	slot_attach(s, slot, &prepared, request, options)
 
 	if deadline == {} {
 		slot.deadline = async.deadline_after(s.runtime, effective_timeout(s.config))
@@ -644,36 +647,51 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 	return {}
 }
 
-// Copies request into the slot.
-slot_fill :: proc(
+// Storage built before s.mu is taken. submit frees it when the client is
+// closed or no slot is free.
+Slot_Prepared :: struct {
+	storage: []u8,
+	headers: []async.HTTP_Header,
+	url:     string,
+	body:    []u8,
+	buffer:  []u8,
+	queue:   [dynamic]async.Owned_Chunk,
+	chunks:  [dynamic]async.Owned_Chunk,
+}
+
+slot_prepare :: proc(
 	s: ^Client_State,
-	slot: ^Slot,
 	request: Request,
 	options: Submit_Options,
-) -> Client_Error {
+) -> (
+	prepared: Slot_Prepared,
+	error: Client_Error,
+) {
 	size := len(request.url) + len(request.body)
 
 	for h in request.headers {
 		size += len(h.name) + len(h.value)
 	}
 
-	storage, error := make([]u8, size, s.allocator)
-	if error != nil {
-		return {kind = .Allocation_Failed}
+	storage, alloc := make([]u8, size, s.allocator)
+	if alloc != nil {
+		return {}, {kind = .Allocation_Failed}
 	}
-	slot.storage = storage
+
+	prepared.storage = storage
 
 	at := 0
 	copy(storage[at:], request.url)
-	slot.url = string(storage[at:][:len(request.url)])
+	prepared.url = string(storage[at:][:len(request.url)])
 	at += len(request.url)
 	copy(storage[at:], request.body)
-	slot.body = storage[at:][:len(request.body)]
+	prepared.body = storage[at:][:len(request.body)]
 	at += len(request.body)
 
-	slot.headers, error = make([]async.HTTP_Header, len(request.headers), s.allocator)
-	if error != nil {
-		return {kind = .Allocation_Failed}
+	prepared.headers, alloc = make([]async.HTTP_Header, len(request.headers), s.allocator)
+	if alloc != nil {
+		slot_prepared_free(s, &prepared)
+		return {}, {kind = .Allocation_Failed}
 	}
 
 	for h, i in request.headers {
@@ -683,11 +701,66 @@ slot_fill :: proc(
 		value := storage[at:][:len(h.value)]
 		copy(value, h.value)
 		at += len(h.value)
-		slot.headers[i] = {
+		prepared.headers[i] = {
 			name  = string(name),
 			value = string(value),
 		}
 	}
+
+	if options.upload == .Source {
+		prepared.buffer, alloc = make([]u8, UPLOAD_BUFFER_SIZE, s.allocator)
+		if alloc != nil {
+			slot_prepared_free(s, &prepared)
+			return {}, {kind = .Allocation_Failed}
+		}
+	}
+
+	// Both queues get their full capacity here, so queueing a chunk later
+	// never allocates and cannot fail part way through a body.
+	if options.upload == .Queue {
+		prepared.queue.allocator = s.allocator
+		if reserve(&prepared.queue, s.capacities.upload_chunks) != nil {
+			slot_prepared_free(s, &prepared)
+			return {}, {kind = .Allocation_Failed}
+		}
+	}
+
+	if options.stream {
+		prepared.chunks.allocator = s.allocator
+		if reserve(&prepared.chunks, s.capacities.response_chunks) != nil {
+			slot_prepared_free(s, &prepared)
+			return {}, {kind = .Allocation_Failed}
+		}
+	}
+
+	return prepared, {}
+}
+
+slot_prepared_free :: proc(s: ^Client_State, prepared: ^Slot_Prepared) {
+	delete(prepared.storage, s.allocator)
+	delete(prepared.headers, s.allocator)
+	delete(prepared.buffer, s.allocator)
+	delete(prepared.queue)
+	delete(prepared.chunks)
+	prepared^ = {}
+}
+
+// Attaches prepared memory. Nothing here allocates.
+slot_attach :: proc(
+	s: ^Client_State,
+	slot: ^Slot,
+	prepared: ^Slot_Prepared,
+	request: Request,
+	options: Submit_Options,
+) {
+	slot.storage = prepared.storage
+	slot.url = prepared.url
+	slot.body = prepared.body
+	slot.headers = prepared.headers
+	slot.buffer = prepared.buffer
+	slot.queue = prepared.queue
+	slot.chunks = prepared.chunks
+	prepared^ = {}
 
 	slot.method = method_async(request.method)
 	slot.upload = options.upload
@@ -708,29 +781,6 @@ slot_fill :: proc(
 	if options.stream && options.limits.decoding == .Gzip {
 		slot.decode = {.Gzip}
 	}
-
-	if slot.upload == .Source {
-		slot.buffer, error = make([]u8, UPLOAD_BUFFER_SIZE, s.allocator)
-		if error != nil {
-			return {kind = .Allocation_Failed}
-		}
-	}
-
-	// Both queues get their full capacity here, so queueing a chunk later
-	// never allocates and cannot fail part way through a body.
-	if slot.upload == .Queue {
-		if reserve(&slot.queue, s.capacities.upload_chunks) != nil {
-			return {kind = .Allocation_Failed}
-		}
-	}
-
-	if slot.stream {
-		if reserve(&slot.chunks, s.capacities.response_chunks) != nil {
-			return {kind = .Allocation_Failed}
-		}
-	}
-
-	return {}
 }
 
 slot_handle :: proc(s: ^Client_State, slot: ^Slot) -> Request_Handle {

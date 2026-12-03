@@ -87,3 +87,46 @@ stream_guards_refuse_the_wrong_slot_before_a_chunk :: proc(t: ^testing.T) {
 	testing.expect_value(t, missing.kind, .Invalid_Handle)
 	testing.expect_value(t, client_release(&c, get).kind, .None)
 }
+
+@(test)
+request_fail_keeps_a_published_head_until_it_is_taken :: proc(t: ^testing.T) {
+	slots := make([]Slot, 1)
+	defer delete(slots)
+
+	s: Client_State
+	s.slots = slots
+	s.completions = make([dynamic]u32, 0, 2)
+	defer delete(s.completions)
+
+	slot := &s.slots[0]
+	slot.stream = true
+	slot.phase = .Active
+	slot.head_ready = true
+	slot.head_taken = false
+	slot.response.status = 206
+	slot.response.allocator = context.allocator
+	slot.response.headers = make([]Header, 1)
+	slot.response.headers[0] = {
+		name  = "Content-Type",
+		value = "text/plain",
+	}
+
+	request_fail(&s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
+
+	testing.expect_value(t, slot.head_ready, true)
+	testing.expect_value(t, slot.head_taken, false)
+	testing.expect_value(t, slot.response.status, 206)
+	testing.expect_value(t, len(slot.response.headers), 1)
+	testing.expect_value(t, slot.response.headers[0].name, "Content-Type")
+	testing.expect_value(t, slot.response.headers[0].value, "text/plain")
+	testing.expect_value(t, slot.phase, .Done)
+	testing.expect_value(t, slot.error.kind, .Body_Oversized)
+
+	slot.phase = .Active
+	slot.head_ready = true
+	slot.head_taken = true
+	slot.in_completions = false
+	slot.response.status = 206
+	request_fail(&s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
+	testing.expect_value(t, slot.response.status, 0)
+}
