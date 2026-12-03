@@ -51,6 +51,37 @@ http3_get_reaches_an_http3_peer :: proc(t: ^testing.T) {
 	testing.expect_value(t, site.requests(s, .HTTP1) + site.requests(s, .H2), 0)
 }
 
+@(test)
+http3_body_over_the_limit_fails :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 30 * time.Second)
+	roots := h3_roots(t)
+
+	if roots == nil {
+		return
+	}
+	defer peer_roots_free(roots)
+
+	s := new(site.Site)
+	defer free(s)
+
+	if !testing.expect(t, site.start(s, {.HTTP1, .H2, .H3})) {
+		return
+	}
+	defer site.stop(s)
+
+	response, error := surf.execute(
+		{method = .GET, url = site.url(s, "/protocol")},
+		{
+			http3 = true,
+			tls = {roots = roots},
+			timeout = 8 * time.Second,
+			max_body_size = 1,
+		},
+	)
+	defer surf.response_destroy(&response)
+	testing.expect_value(t, error.kind, .Body_Oversized)
+}
+
 // Nothing answers HTTP/3 at the port, but TCP does. A GET falls back to TCP
 // once; a POST is never sent again over TCP.
 @(test)
@@ -91,4 +122,40 @@ http3_get_falls_back_to_tcp_once_and_post_is_not_replayed :: proc(t: ^testing.T)
 	testing.expect(t, post_error.kind != .None)
 	testing.expect(t, post_error.write_effect != .Response_Received)
 	testing.expect_value(t, site.requests(s, .HTTP1) + site.requests(s, .H2), tcp)
+}
+
+@(test)
+alt_svc_on_the_same_port_opens_http3 :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 60 * time.Second)
+	roots := h3_roots(t)
+
+	if roots == nil {
+		return
+	}
+	defer peer_roots_free(roots)
+
+	s := new(site.Site)
+	defer free(s)
+
+	if !testing.expect(t, site.start(s, {.HTTP1, .H2, .H3})) {
+		return
+	}
+	defer site.stop(s)
+
+	cache: surf.Alt_Svc_Cache
+	config := surf.Config {
+		http3 = false,
+		tls = {roots = roots},
+		timeout = 8 * time.Second,
+		alt_svc = &cache,
+	}
+	first, first_error := surf.execute({method = .GET, url = site.url(s, "/alt-svc")}, config)
+	defer surf.response_destroy(&first)
+	testing.expectf(t, first_error.kind == .None, "%v", first_error)
+	testing.expect_value(t, first.status, 200)
+	second, second_error := surf.execute({method = .GET, url = site.url(s, "/protocol")}, config)
+	defer surf.response_destroy(&second)
+	testing.expectf(t, second_error.kind == .None, "%v", second_error)
+	testing.expect_value(t, string(second.body), "HTTP/3")
+	testing.expect(t, site.requests(s, .H3) >= 1)
 }
