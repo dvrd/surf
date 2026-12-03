@@ -1,9 +1,9 @@
 name: Release surf
 
 on:
-  pull_request_target:
+  push:
     branches: [main]
-    types: [closed]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -11,10 +11,6 @@ permissions:
 
 jobs:
   publish:
-    if: >-
-      github.event.pull_request.merged == true &&
-      github.event.pull_request.head.ref == 'develop' &&
-      github.event.pull_request.head.repo.full_name == github.repository
     concurrency:
       group: surf-main-releases
       cancel-in-progress: false
@@ -23,18 +19,59 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
       - name: Publish the version that the merged commits produce
         env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
+          # A public repository blocks pull_request_target unless a policy
+          # allows it. Publishing runs on the push of a merge commit from
+          # this repository's develop branch. The test check is recorded on
+          # that pull request's head.
+          subject=$(git log -1 --format=%s "$PUSH_SHA")
+          if [[ ! "$subject" =~ ^Merge\ pull\ request\ #([0-9]+)\ from\ ([^/[:space:]]+)/develop$ ]]; then
+            exit 0
+          fi
+          number="${BASH_REMATCH[1]}"
+          owner="${BASH_REMATCH[2]}"
+          repo_owner=${GITHUB_REPOSITORY%%/*}
+          if [[ "$owner" != "$repo_owner" ]]; then
+            exit 0
+          fi
+          pr=
+          for _attempt in 1 2 3 4 5 6; do
+            if raw=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${number}"); then
+              pr=$(jq -r --arg sha "$PUSH_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                if (.base.ref != "main" or .head.ref != "develop" or .head.repo.full_name != $repo) then
+                  "skip"
+                elif (.merged != true or .merge_commit_sha == null or .merge_commit_sha == "") then
+                  "wait"
+                elif .merge_commit_sha != $sha then
+                  "skip"
+                else
+                  [.head.sha, .merge_commit_sha] | join("|")
+                end
+              ' <<< "$raw")
+              if [[ "$pr" == "skip" ]]; then
+                exit 0
+              fi
+              if [[ "$pr" != "wait" ]]; then
+                break
+              fi
+            fi
+            if [[ "$_attempt" -eq 6 ]]; then
+              printf '%s\n' "$PUSH_SHA"
+              exit 1
+            fi
+            sleep 10
+          done
+          IFS='|' read -r HEAD_SHA MERGE_SHA <<< "$pr"
           stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           breaking='^[[:alpha:]][[:alnum:]-]*(\([^()]+\))?!:'
           feature='^feat(\([^()]+\))?:'
@@ -64,12 +101,16 @@ jobs:
               | jq -r '([.[] | .check_runs[] | select(.name == "test")] | sort_by([.started_at // "", .id // 0]) | last) as $r | if $r == null then "" else [($r.status // ""), ($r.conclusion // ""), ($r.html_url // "")] | join("|") end')
             if [[ -n "$match" ]]; then
               IFS='|' read -r status conclusion url <<< "$match"
-              if [[ "$conclusion" == "success" ]]; then
+              if [[ "$status" == "completed" && "$conclusion" == "success" ]]; then
                 break
               fi
-              if [[ "$conclusion" == "failure" || "$conclusion" == "cancelled" || "$conclusion" == "timed_out" ]]; then
-                printf '%s\n' "$url"
-                exit 1
+              if [[ "$status" == "completed" ]]; then
+                case "$conclusion" in
+                  failure|cancelled|timed_out)
+                    printf '%s\n' "$url"
+                    exit 1
+                    ;;
+                esac
               fi
             fi
             if (( SECONDS >= deadline )); then
