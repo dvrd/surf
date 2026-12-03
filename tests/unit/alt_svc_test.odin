@@ -76,28 +76,75 @@ FUZZ_ALT_SVC_PIECES := []string {
 }
 
 @(test)
-alt_svc_h3_accepts_a_port_without_a_colon_and_caps_ma :: proc(t: ^testing.T) {
-	port, ma, ok := alt_svc_h3("h3=\"443\"; ma=60")
-	testing.expect(t, ok && port == 443 && ma == 60)
-
-	_, _, ok = alt_svc_h3("h3=\":443\"")
-	testing.expect(t, !ok)
-	_, _, ok = alt_svc_h3("h3=\":0\"; ma=60")
-	testing.expect(t, !ok)
-	_, _, ok = alt_svc_h3("h3=\":65536\"; ma=60")
-	testing.expect(t, !ok)
-	_, _, ok = alt_svc_h3("h3=\":44a\"; ma=60")
-	testing.expect(t, !ok)
-	_, _, ok = alt_svc_h3("h3=\":443\"; ma=0")
-	testing.expect(t, !ok)
-
+alt_svc_note_stores_same_origin_h3_and_honors_clear :: proc(t: ^testing.T) {
 	now := time.now()
 	cache: Alt_Svc_Cache
-	testing.expect(t, alt_svc_note(&cache, "example.com", "h3=\":443\"; ma=999999999", true, true, now))
+	testing.expect(t, alt_svc_note(&cache, "example.com", "h3=\":443\"; ma=60", true, true, now))
+	port, ok := alt_svc_lookup(&cache, "example.com", now)
+	testing.expect(t, ok && port == 443)
+
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "h3=\"443\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "h3=\"other.example:443\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "blah3=\":443\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "h3=\":0\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "h3=\":65536\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "h3=\":44a\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "h3=\":443\"; ma=0", true, true, now))
+	port, ok = alt_svc_lookup(&cache, "example.com", now)
+	testing.expect(t, ok && port == 443)
+
+	testing.expect(t, alt_svc_note(&cache, "example.com", "clear", true, true, now))
+	_, ok = alt_svc_lookup(&cache, "example.com", now)
+	testing.expect(t, !ok)
+	testing.expect(t, !alt_svc_note(&cache, "example.com", "clear", true, true, now))
+
+	capped: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&capped, "example.com", "h3=\":443\"; ma=999999999", true, true, now))
 	testing.expect(
 		t,
-		cache.slots[0].expires == time.time_add(now, time.Duration(ALT_SVC_MAX_AGE) * time.Second),
+		capped.slots[0].expires == time.time_add(now, time.Duration(ALT_SVC_MAX_AGE) * time.Second),
 	)
+
+	testing.expect(t, !alt_svc_note(nil, "example.com", "h3=\":443\"; ma=60", true, true, now))
+	testing.expect(t, !alt_svc_note(nil, "example.com", "clear", true, true, now))
+
+	missing: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&missing, "example.com", "h3=\":443\"", true, true, now))
+	port, ok = alt_svc_lookup(&missing, "example.com", now)
+	testing.expect(t, ok && port == 443)
+	testing.expect(
+		t,
+		missing.slots[0].expires == time.time_add(now, time.Duration(86400) * time.Second),
+	)
+
+	folded: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&folded, "example.com", "H3=\":443\"; ma=60", true, true, now))
+	port, ok = alt_svc_lookup(&folded, "example.com", now)
+	testing.expect(t, ok && port == 443)
+
+	mixed: Alt_Svc_Cache
+	testing.expect(
+		t,
+		alt_svc_note(
+			&mixed,
+			"example.com",
+			"h3=\"other.example:9\"; ma=10, h3=\":443\"; ma=60",
+			true,
+			true,
+			now,
+		),
+	)
+	port, ok = alt_svc_lookup(&mixed, "example.com", now)
+	testing.expect(t, ok && port == 443)
+
+	kept: Alt_Svc_Cache
+	testing.expect(t, alt_svc_note(&kept, "example.com", "h3=\":9443\"; ma=60", true, true, now, 8443))
+	testing.expect(t, !alt_svc_note(&kept, "example.com", "clear", true, true, now, 443))
+	port, ok = alt_svc_lookup(&kept, "example.com", now, 8443)
+	testing.expect(t, ok && port == 9443)
+	testing.expect(t, alt_svc_note(&kept, "example.com", "clear", true, true, now, 8443))
+	_, ok = alt_svc_lookup(&kept, "example.com", now, 8443)
+	testing.expect(t, !ok)
 }
 
 @(test)
@@ -160,7 +207,7 @@ fuzz_alt_svc_h3_stays_in_range :: proc(t: ^testing.T) {
 
 	for _ in 0 ..< FUZZ_ROUNDS {
 		value := fuzz_input(buffer[:], FUZZ_ALT_SVC_PIECES)
-		port, ma, ok := alt_svc_h3(value)
+		port, ma, _, ok := alt_svc_h3(value)
 
 		if ok {
 			in_range := port >= 1 && port <= 65535 && ma >= 1 && ma <= ALT_SVC_MAX_AGE
