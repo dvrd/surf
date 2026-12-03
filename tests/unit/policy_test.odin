@@ -59,6 +59,7 @@ address_policy_public_only_refuses_non_global_addresses :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, !address_policy_public_only("", {}, nil))
+	testing.expect(t, !address_policy_public_only("", {net.Endpoint{}}, nil))
 	testing.expect(t, address_policy_public_only("", {v4(8, 8, 8, 8)}, nil))
 	testing.expect(t, address_policy_public_only("", {v4(1, 1, 1, 1)}, nil))
 
@@ -81,6 +82,17 @@ address_policy_public_only_refuses_non_global_addresses :: proc(t: ^testing.T) {
 			v6({0xff00, 0, 0, 0, 0, 0, 0, 1}),
 			v6({0x0064, 0xff9b, 0, 0, 0, 0, 0, 1}),
 			v6({0, 0, 0, 0, 0, 0xffff, 0x7f00, 0x0001}),
+			v4(192, 0, 2, 1),
+			v4(192, 88, 99, 1),
+			v4(198, 18, 0, 1),
+			v4(198, 19, 255, 1),
+			v4(198, 51, 100, 1),
+			v4(203, 0, 113, 1),
+			v6({0x0064, 0xff9b, 0x0001, 0, 0, 0, 0, 1}),
+			v6({0x2002, 0x0a00, 0x0001, 0, 0, 0, 0, 0}),
+			v6({0x2001, 0, 0, 0, 0, 0, 0, 1}),
+			v6({0xfec0, 0, 0, 0, 0, 0, 0, 1}),
+			v6({0, 0, 0, 0, 0, 0, 0x0a00, 0x0001}),
 		}) {
 		testing.expect(t, !address_policy_public_only("example.com", {endpoint}, nil))
 	}
