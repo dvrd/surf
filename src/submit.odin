@@ -778,8 +778,14 @@ slot_attach :: proc(
 		slot.upload = .Body
 	}
 
-	if options.stream && options.limits.decoding == .Gzip {
-		slot.decode = {.Gzip}
+	if options.stream {
+		if .Gzip in options.limits.decoding {
+			slot.decode += {.Gzip}
+		}
+
+		if .Brotli in options.limits.decoding {
+			slot.decode += {.Brotli}
+		}
 	}
 }
 

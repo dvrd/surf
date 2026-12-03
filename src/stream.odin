@@ -5,10 +5,11 @@ import "core:sync"
 import "core:time"
 import "shared:async"
 
+// A coding a streamed request advertises in Accept-Encoding and decodes. An
+// empty set advertises none and hands out the body as sent.
 Content_Decoding :: enum {
-	Identity,
-	// Advertises gzip and hands out the decoded body.
 	Gzip,
+	Brotli,
 }
 
 Stream_Options :: struct {
@@ -17,7 +18,7 @@ Stream_Options :: struct {
 	upload_length:     Maybe(i64),
 	// Body bytes handed out, after decoding. Zero is Config.max_body_size.
 	max_decoded_bytes: u64,
-	decoding:          Content_Decoding,
+	decoding:          bit_set[Content_Decoding],
 }
 
 // The response head. response has no body: it arrives through

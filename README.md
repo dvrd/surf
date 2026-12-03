@@ -154,7 +154,10 @@ does.
 `client_stream_next`, without buffering it. With `Stream_Options.upload_length`
 the request body is pushed the same way: `client_upload_submit` takes
 `Body_Chunk`s, then `client_upload_finish`. `Backpressure` means retry after
-the next notify.
+the next notify. `Stream_Options.decoding` is a set of `.Gzip` and `.Brotli`.
+Each one is advertised in Accept-Encoding and decoded before
+`client_stream_next` hands the body out. A request that sets its own
+Accept-Encoding is not decoded.
 
 ```odin
 chunk, copied := surf.body_chunk_copy(data, len(data))

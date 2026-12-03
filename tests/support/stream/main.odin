@@ -406,7 +406,7 @@ options :: proc(f: ^Fixture) -> surf.Stream_Options {
 	   f.mode == "redirect-gzip-invalid" ||
 	   strings.has_prefix(f.mode, "coding-") ||
 	   strings.has_suffix(f.mode, "-gzip") {
-		result.decoding = .Gzip
+		result.decoding = {.Gzip}
 	}
 
 	if f.mode == "encoded-limit" ||
