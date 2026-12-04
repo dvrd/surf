@@ -994,6 +994,8 @@ exchange_error :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> HTT
 		result.transport = carried
 	}
 
+	result.peer_code = async.client_exchange_peer_code(&slot.x)
+
 	// The server said it never processed the request: nothing was acted on.
 	if async.client_exchange_not_processed(&slot.x) {
 		result.write_effect = .Not_Sent

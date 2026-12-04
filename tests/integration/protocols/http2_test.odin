@@ -139,6 +139,8 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 	surf.response_destroy(&reset)
 	testing.expect(t, reset_error.kind != .None)
 	testing.expect_value(t, reset_error.write_effect, .Unknown)
+	// INTERNAL_ERROR, the code the peer resets /reset with.
+	testing.expect_value(t, reset_error.peer_code, 2)
 	testing.expect_value(t, peer_count(peer, "\"path\":\"/reset\"") - resets, 1)
 	after, after_error := surf.client_execute(
 		&c,
