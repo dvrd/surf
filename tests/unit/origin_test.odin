@@ -125,10 +125,11 @@ origin_policy_stores_the_latest_answer :: proc(t: ^testing.T) {
 @(test)
 client_roots_borrows_configured_roots :: proc(t: ^testing.T) {
 	s: Client_State
+	testing.expect(t, client_roots(&s) == nil)
+
 	roots: Trust_Roots
 	s.config.tls.roots = &roots
 	testing.expect(t, client_roots(&s) == &roots._pool)
-	testing.expect(t, s.system_roots == nil)
 	testing.expect(t, client_credentials(&s) == nil)
 	testing.expect(t, client_session_cache(&s) == nil)
 	testing.expect(t, client_name_servers(&s) == nil)
@@ -177,8 +178,16 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	testing.expect_value(t, built.max_connections, 3)
 	testing.expect_value(t, built.max_queued, 4)
 	testing.expect_value(t, built.body_idle_timeout, async.CLIENT_BODY_IDLE_OFF)
+	testing.expect_value(t, built.max_connection_duration, 0)
+
+	s.config.body_idle_timeout = 2 * time.Second
+	s.config.max_connection_duration = time.Minute
+	bounded := origin_config(&s, &o)
+	testing.expect_value(t, bounded.body_idle_timeout, 2 * time.Second)
+	testing.expect_value(t, bounded.max_connection_duration, time.Minute)
+	s.config.body_idle_timeout = 0
+	s.config.max_connection_duration = 0
 	testing.expect_value(t, built.http1.max_drain_bytes, async.H1_DRAIN_OFF)
-	testing.expect(t, s.system_roots == nil)
 	testing.expect(t, s.h3_pool == nil)
 
 	o.secure = false

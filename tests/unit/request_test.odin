@@ -171,3 +171,30 @@ begin_error_keeps_a_config_refusal_that_has_no_http_detail :: proc(t: ^testing.T
 	testing.expect_value(t, other.kind, .IO_Failed)
 	testing.expect_value(t, other.phase, .Configuration)
 }
+
+@(test)
+slot_attach_decodes_each_streamed_coding_asked_for :: proc(t: ^testing.T) {
+	s: Client_State
+	s.allocator = context.allocator
+
+	Case :: struct {
+		stream:   bool,
+		decoding: bit_set[Content_Decoding],
+		decode:   bit_set[async.Coding],
+	}
+
+	cases := []Case {
+		{stream = true},
+		{stream = true, decoding = {.Gzip}, decode = {.Gzip}},
+		{stream = true, decoding = {.Brotli}, decode = {.Brotli}},
+		{stream = true, decoding = {.Gzip, .Brotli}, decode = {.Gzip, .Brotli}},
+		{decoding = {.Gzip, .Brotli}},
+	}
+
+	for c in cases {
+		slot: Slot
+		prepared: Slot_Prepared
+		slot_attach(&s, &slot, &prepared, {}, {stream = c.stream, limits = {decoding = c.decoding}})
+		testing.expect_value(t, slot.decode, c.decode)
+	}
+}

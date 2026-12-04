@@ -270,25 +270,18 @@ client_websocket_open :: proc(
 		return {}, {kind = .Invalid_Config}
 	}
 
-	http_url, secure, scheme_ok := websocket_http_url(url)
-	if !scheme_ok {
-		return {}, {
-			kind = .Invalid_Config,
-			http = {kind = .Invalid_URL, phase = .Configuration, write_effect = .Not_Sent},
-		}
+	prepared: WebSocket_Slot
+	if fill := websocket_fill(s, &prepared, url, options); fill.kind != .None {
+		websocket_free(s, &prepared)
+		return {}, fill
 	}
 
-	if !secure && !s.config.allow_http {
+	if !prepared.url.secure && !s.config.allow_http {
+		websocket_free(s, &prepared)
 		return {}, {
 			kind = .Invalid_Config,
 			http = {kind = .Insecure_URL, phase = .Configuration, write_effect = .Not_Sent},
 		}
-	}
-
-	prepared: WebSocket_Slot
-	if fill := websocket_fill(s, &prepared, http_url, secure, options); fill.kind != .None {
-		websocket_free(s, &prepared)
-		return {}, fill
 	}
 
 	sync.lock(&s.mu)
@@ -553,29 +546,14 @@ websocket_options_valid :: proc(o: WebSocket_Options) -> bool {
 	)
 }
 
-// The http:// or https:// URL async's parser reads for a ws:// or wss:// one.
-websocket_http_url :: proc(url: string) -> (rest: string, secure: bool, ok: bool) {
-	if len(url) > 6 && strings.equal_fold(url[:6], "wss://") {
-		return url[6:], true, true
-	}
-
-	if len(url) > 5 && strings.equal_fold(url[:5], "ws://") {
-		return url[5:], false, true
-	}
-
-	return "", false, false
-}
-
 // Copies what the dial reads later into slot's own storage.
 websocket_fill :: proc(
 	s: ^Client_State,
 	slot: ^WebSocket_Slot,
-	rest: string,
-	secure: bool,
+	url: string,
 	options: WebSocket_Options,
 ) -> Client_Error {
-	scheme := "https://" if secure else "http://"
-	size := len(scheme) + len(rest) + len(options.origin)
+	size := len(url) + len(options.origin)
 
 	for p in options.subprotocols {
 		size += len(p)
@@ -611,8 +589,7 @@ websocket_fill :: proc(
 		return result
 	}
 
-	at += copy(storage, scheme)
-	at += copy(storage[at:], rest)
+	at += copy(storage, url)
 	parsed, parse_error := async.http_url_parse(string(storage[:at]))
 	if parse_error != nil {
 		http := HTTP_Error {
@@ -629,7 +606,7 @@ websocket_fill :: proc(
 		return {kind = .Invalid_Config, http = http}
 	}
 
-	if len(parsed.host) > len(slot.sni) {
+	if !async.http_url_is_websocket(parsed) || len(parsed.host) > len(slot.sni) {
 		return {
 			kind = .Invalid_Config,
 			http = {kind = .Invalid_URL, phase = .Configuration, write_effect = .Not_Sent},
@@ -810,25 +787,10 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	}
 
 	if slot.url.secure {
-		roots := client_roots(s)
-		if roots == nil && s.config.tls.roots != nil {
-			refused := WebSocket_Result {
-				error = async.General_Error.Invalid_Config,
-				failure = async.TLS_General_Error.Invalid_Trust_Roots,
-			}
-			websocket_end(s, slot, refused)
-			return true
-		}
-
-		for i in 0 ..< len(host) {
-			c := host[i]
-			slot.sni[i] = c + 32 if c >= 'A' && c <= 'Z' else c
-		}
-
 		cache := client_session_cache(s)
 		dial.tls = async.Dial_TLS {
-			server_name          = string(slot.sni[:len(host)]),
-			root_cas             = roots,
+			server_name          = sni_lower(slot.sni[:], host),
+			root_cas             = client_roots(s),
 			certificates         = client_credentials(s),
 			client_session_cache = cache,
 			remember_tickets     = cache != nil,

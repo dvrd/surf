@@ -345,3 +345,28 @@ setup_timeout_retains_not_sent_before_tcp_connection :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.status, 0)
 	testing.expect_value(t, error.provider_code, 0)
 }
+
+// The head and three of ten body octets arrive, then the peer stays silent
+// with the connection open. body_idle_timeout ends the read before timeout.
+@(test)
+public_execute_body_idle_timeout_ends_a_silent_body :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 10 * time.Second)
+	peer: Outcome_Peer
+	wire := "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"
+
+	if !outcome_start(t, &peer, {action = .Reply, wire = wire}) {
+		return
+	}
+	defer outcome_stop(&peer)
+
+	started := time.tick_now()
+	response, error := surf.execute(
+		{method = .GET, url = peer.url},
+		{allow_http = true, timeout = 5 * time.Second, body_idle_timeout = 200 * time.Millisecond},
+	)
+	defer surf.response_destroy(&response)
+
+	elapsed := time.tick_since(started)
+	testing.expect_value(t, error.kind, .Deadline_Failed)
+	testing.expectf(t, elapsed < 2 * time.Second, "took %v", elapsed)
+}
