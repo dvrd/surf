@@ -370,3 +370,30 @@ public_execute_body_idle_timeout_ends_a_silent_body :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.kind, .Deadline_Failed)
 	testing.expectf(t, elapsed < 2 * time.Second, "took %v", elapsed)
 }
+
+// localhost reaches a peer on ::1 alone, and no nameserver is asked: the only
+// one configured never answers.
+@(test)
+public_execute_reaches_localhost_on_ip6_without_dns :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, 10 * time.Second)
+	peer: Outcome_Peer
+	peer.server.ip6 = true
+	wire := "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+
+	if !outcome_start(t, &peer, {action = .Reply, wire = wire}) {
+		return
+	}
+	defer outcome_stop(&peer)
+
+	url := fmt.tprintf("http://localhost:%d/", peer.server.port)
+	silent := net.Endpoint{address = net.IP4_Address{127, 0, 0, 1}, port = 9}
+	response, error := surf.execute(
+		{method = .GET, url = url},
+		{allow_http = true, timeout = 3 * time.Second, resolver = {name_servers = {silent}}},
+	)
+	defer surf.response_destroy(&response)
+
+	testing.expect_value(t, error.kind, surf.HTTP_Error_Kind.None)
+	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, string(response.body), "ok")
+}

@@ -104,9 +104,7 @@ origin_get :: proc(
 		o.dial_host = literal
 	}
 
-	if o.dial_host == o.host &&
-	   net.parse_address(o.host) == nil &&
-	   len(client_name_servers(s)) == 0 {
+	if o.dial_host == o.host && host_needs_dns(o.host) && len(client_name_servers(s)) == 0 {
 		free(o, s.allocator)
 		return nil, false, {kind = .Dial_Failed, phase = .DNS, write_effect = .Not_Sent}
 	}
@@ -212,7 +210,7 @@ client_name_servers :: proc(s: ^Client_State) -> []net.Endpoint {
 // The address the hosts file gives a host name, IPv4 first, as a dial orders
 // a DNS answer.
 client_hosts_address :: proc(s: ^Client_State, host: string, port: int) -> (net.Address, bool) {
-	if !s.resolver_ready || net.parse_address(host) != nil {
+	if !s.resolver_ready || !host_needs_dns(host) {
 		return nil, false
 	}
 
@@ -233,6 +231,25 @@ client_hosts_address :: proc(s: ^Client_State, host: string, port: int) -> (net.
 	}
 
 	return chosen.address, true
+}
+
+// An address literal needs no lookup. Nor does "localhost" or a name under it:
+// async's dial answers those with 127.0.0.1 and ::1 and races both (RFC 6761
+// section 6.3), so the hosts file is not read for them.
+host_needs_dns :: proc(host: string) -> bool {
+	if net.parse_address(host) != nil {
+		return false
+	}
+
+	LOCALHOST :: "localhost"
+	name := strings.trim_suffix(host, ".")
+	n := len(name)
+
+	if n < len(LOCALHOST) || !strings.equal_fold(name[n - len(LOCALHOST):], LOCALHOST) {
+		return true
+	}
+
+	return n > len(LOCALHOST) && name[n - len(LOCALHOST) - 1] != '.'
 }
 
 origin_h3 :: proc(s: ^Client_State, o: ^Origin) -> bool {

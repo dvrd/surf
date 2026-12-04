@@ -110,6 +110,9 @@ Every failure is an `HTTP_Error`:
   answered.
 - `status`: the last status seen, also when its body then failed.
 - `provider_code` stays 0 on native failures.
+- `peer_code`: the code the server reset the request with over HTTP/2 or
+  HTTP/3. It is also 0 when the server did not reset it, so 0 alone does not
+  tell `NO_ERROR` from no reset.
 - `tls_error`, `network`, `transport`, `allocation`, `decoding`, `budget`: the
   cause, when there is one.
 
