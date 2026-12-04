@@ -196,3 +196,14 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	testing.expect(t, !plain_tls)
 	testing.expect(t, .H3 not_in plain.protocols)
 }
+
+@(test)
+host_needs_dns_leaves_literals_and_localhost_to_the_dial :: proc(t: ^testing.T) {
+	for host in ([]string{"127.0.0.1", "::1", "localhost", "LOCALHOST", "localhost.", "api.localhost", "a.b.Localhost"}) {
+		testing.expectf(t, !host_needs_dns(host), "%s", host)
+	}
+
+	for host in ([]string{"example.com", "notlocalhost", "localhost.com", "xlocalhost.", "local"}) {
+		testing.expectf(t, host_needs_dns(host), "%s", host)
+	}
+}
