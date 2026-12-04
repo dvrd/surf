@@ -20,8 +20,9 @@ HTTP_Error :: struct {
 	// Numeric external-provider code only; native paths leave it zero.
 	provider_code: int,
 	// The code the server reset the request with: the RST_STREAM or GOAWAY
-	// code over HTTP/2, the application error code over HTTP/3. Zero when the
-	// server did not reset it.
+	// code over HTTP/2, the application error code over HTTP/3. Zero also
+	// when the server did not reset it, so zero alone does not tell NO_ERROR
+	// from no reset.
 	peer_code:     u64,
 	// Source-stream failure during a request upload; no path/body is retained.
 	source_io:     io.Error,
