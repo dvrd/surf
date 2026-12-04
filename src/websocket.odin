@@ -773,7 +773,7 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	if address, found := client_hosts_address(s, host, slot.url.port); found {
 		builder := strings.builder_from_bytes(slot.dial_host[:])
 		dial.host = net.address_to_string(address, &builder)
-	} else if net.parse_address(host) == nil {
+	} else if host_needs_dns(host) {
 		dial.nameservers = client_name_servers(s)
 		if len(dial.nameservers) == 0 {
 			websocket_end(s, slot, {error = net.Resolve_Error.Unable_To_Resolve})

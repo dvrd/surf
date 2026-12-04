@@ -36,13 +36,15 @@ Received :: struct {
 
 Respond :: proc(server: ^Server, request: Received) -> Answer
 
-// A cleartext HTTP/1.1 peer on 127.0.0.1, one thread per connection. Set
+// A cleartext HTTP/1.1 peer on 127.0.0.1 (::1 with ip6), one thread per
+// connection. Set
 // answer (or respond) before server_start; the counters are read under mu.
 Server :: struct {
 	answer:      Answer,
 	respond:     Respond,
 	// Answer once the request head is in, before its body is read.
 	early:       bool,
+	ip6:         bool,
 	user:        rawptr,
 	port:        int,
 	mu:          sync.Mutex,
@@ -63,7 +65,12 @@ Server_Connection :: struct {
 }
 
 server_start :: proc(s: ^Server) -> bool {
-	listener, listen_error := net.listen_tcp({address = net.IP4_Loopback, port = 0})
+	loopback: net.Address = net.IP4_Loopback
+	if s.ip6 {
+		loopback = net.IP6_Loopback
+	}
+
+	listener, listen_error := net.listen_tcp({address = loopback, port = 0})
 	if listen_error != nil {
 		return false
 	}
@@ -94,7 +101,12 @@ server_stop :: proc(s: ^Server) {
 
 	sync.atomic_store(&s.stop, true)
 	// accept(2) is not woken by a close from another thread on every platform.
-	if wake, e := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = s.port}); e == nil {
+	loopback: net.Address = net.IP4_Loopback
+	if s.ip6 {
+		loopback = net.IP6_Loopback
+	}
+
+	if wake, e := net.dial_tcp(net.Endpoint{address = loopback, port = s.port}); e == nil {
 		net.close(wake)
 	}
 
