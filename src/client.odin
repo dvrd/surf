@@ -181,6 +181,8 @@ Client_State :: struct {
 	once:           bool,
 	closing:        bool,
 	cancelled:      bool,
+	// Atomic, not under mu: storing it is the task's last use of the state,
+	// which client_destroy may free once it reads true (client_init).
 	finished:       bool,
 	finished_sema:  sync.Sema,
 	notify_pending: bool,
@@ -357,10 +359,7 @@ client_quiescent :: proc(c: ^Client) -> bool {
 		return false
 	}
 
-	sync.lock(&s.mu)
-	defer sync.unlock(&s.mu)
-
-	return s.finished
+	return sync.atomic_load_explicit(&s.finished, .Acquire)
 }
 
 // With client_start: closes the client, waits for its requests and joins its
@@ -407,11 +406,7 @@ client_destroy :: proc(c: ^Client) -> Client_Error {
 		return {}
 	}
 
-	sync.lock(&s.mu)
-	finished := s.finished
-	sync.unlock(&s.mu)
-
-	if !finished {
+	if !sync.atomic_load_explicit(&s.finished, .Acquire) {
 		return {kind = .Pending}
 	}
 
@@ -655,15 +650,21 @@ client_task_done :: proc(data: rawptr) {
 	}
 
 	once := s.once
-	s.finished = true
+	r := s.runtime
+	// Moved out so the wake can follow the store below.
+	notify := s.notify
+	s.notify = {}
 	sync.unlock(&s.mu)
 
 	async.signal_detach(s.wake)
 	sync.sema_post(&s.finished_sema)
-	async.signal_wake(s.notify)
+	sync.atomic_store_explicit(&s.finished, true, .Release)
+
+	async.signal_wake(notify)
+	async.signal_release(&notify)
 
 	if once {
-		async.shutdown(s.runtime)
+		async.shutdown(r)
 	}
 }
 
