@@ -100,11 +100,10 @@ Config :: struct {
 // Owns header strings/body. Do not copy and destroy twice. Destroy on success;
 // errors return an empty response. Content-Encoding is not decompressed.
 Response :: struct {
-	trailers:         []Header,
+	// The status, headers, trailers and body, as async's shared type: pass
+	// response.http where an async.HTTP_Response is taken.
+	using http:       async.HTTP_Response,
 	trailer_storage:  []u8,
-	status:           int,
-	headers:          []Header,
-	body:             []u8,
 	allocator:        mem.Allocator,
 	header_storage:   []u8,
 	body_storage:     [dynamic]u8,

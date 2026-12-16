@@ -225,7 +225,7 @@ client_execute_upload :: proc(
 		allocator,
 	)
 	if admission.kind != .None {
-		admission.status, admission.write_effect = response.status, .Response_Received
+		admission.status, admission.write_effect = int(response.status), .Response_Received
 		response_destroy(&response)
 		return {}, admission
 	}
@@ -629,7 +629,13 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 		return refuse(.Invalid_Trailer)
 	}
 
-	if len(request.body) > 0 && !async.http_request_body_allowed(method_async(request.method)) {
+	// A plain CONNECT opens a tunnel, which surf does not, and Other has no
+	// token to send.
+	if request.method == .CONNECT || request.method == .Other {
+		return refuse(.Invalid_Method)
+	}
+
+	if len(request.body) > 0 && !async.http_request_body_allowed(request.method) {
 		return refuse(.Invalid_Method)
 	}
 
@@ -639,7 +645,7 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 		}
 
 		if options.upload_length > 0 &&
-		   !async.http_request_body_allowed(method_async(request.method)) {
+		   !async.http_request_body_allowed(request.method) {
 			return refuse(.Invalid_Method)
 		}
 	}
@@ -762,7 +768,7 @@ slot_attach :: proc(
 	slot.chunks = prepared.chunks
 	prepared^ = {}
 
-	slot.method = method_async(request.method)
+	slot.method = request.method
 	slot.upload = options.upload
 	slot.upload_length = options.upload_length
 	slot.source = options.source

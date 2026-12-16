@@ -187,7 +187,7 @@ main :: proc() {
 			if item.failure == .None {
 				response: surf.Response
 				assert(surf.client_take(&c, h, &response).kind == .None)
-				assert(response.status == item.status && string(response.body) == item.body)
+				assert(int(response.status) == item.status && string(response.body) == item.body)
 				connection, ok := strconv.parse_int(field(&response, "X-Connection"))
 				assert(ok && connection > 0)
 
@@ -270,7 +270,7 @@ fetch :: proc(c: ^surf.Client, r: ^runtime_async.Runtime, url: string) -> (int, 
 	response: surf.Response
 	assert(surf.client_take(c, h, &response).kind == .None)
 	assert(surf.client_release(c, h).kind == .None)
-	assert(response.status == 200 && string(response.body) == "ok")
+	assert(response.status == .OK && string(response.body) == "ok")
 	id, ok := strconv.parse_int(field(&response, "X-Connection"))
 	assert(ok && id > 0)
 	surf.response_destroy(&response)

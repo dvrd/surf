@@ -89,7 +89,7 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 		{tls = {roots = roots}, timeout = 8 * time.Second},
 	)
 	testing.expect_value(t, once_error.kind, .None)
-	testing.expect_value(t, once.status, 200)
+	testing.expect_value(t, once.status, .OK)
 	testing.expect_value(t, string(once.body), "/echo")
 	surf.response_destroy(&once)
 	testing.expect(t, peer_wait_count(peer, "\"alpn\":\"h2\"", 1, 5 * time.Second))
@@ -289,7 +289,7 @@ http2_peer_selecting_http1_is_spoken_over_http1 :: proc(t: ^testing.T) {
 		{tls = {roots = roots}, timeout = 8 * time.Second},
 	)
 	testing.expect_value(t, once_error.kind, .None)
-	testing.expect_value(t, once.status, 200)
+	testing.expect_value(t, once.status, .OK)
 	testing.expect_value(t, string(once.body), "/plain")
 	surf.response_destroy(&once)
 	c: surf.Client
@@ -336,7 +336,7 @@ http2_missing_alpn_stays_on_http1 :: proc(t: ^testing.T) {
 		{tls = {roots = roots}, timeout = 8 * time.Second},
 	)
 	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, string(response.body), "/plain")
 	surf.response_destroy(&response)
 	testing.expect(t, peer_wait_count(peer, "\"alpn\":\"\"", 1, 5 * time.Second))

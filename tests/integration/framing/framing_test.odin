@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import "shared:async"
 import "shared:surf"
 
 // The peer never closes and never sends more than the wire: a client that
@@ -51,7 +52,7 @@ head_never_waits_for_representation_body :: proc(t: ^testing.T) {
 		response, error, request, elapsed := framing_fetch(t, .HEAD, wire, 8)
 		defer surf.response_destroy(&response)
 		testing.expect_value(t, error.kind, .None)
-		testing.expect_value(t, response.status, 200)
+		testing.expect_value(t, response.status, .OK)
 		testing.expect_value(t, len(response.body), 0)
 		testing.expect(t, elapsed < 2 * time.Second)
 		testing.expect(t, strings.has_prefix(request, "HEAD / HTTP/1.1\r\n"))
@@ -62,12 +63,12 @@ head_never_waits_for_representation_body :: proc(t: ^testing.T) {
 status_without_body_and_ordinary_body_frame_by_status_and_length :: proc(t: ^testing.T) {
 	for sample in ([]struct {
 			wire:   string,
-			status: int,
+			status: async.HTTP_Status,
 			body:   string,
 		} {
-			{"HTTP/1.1 204 No Content\r\n\r\n", 204, ""},
-			{"HTTP/1.1 304 Not Modified\r\nContent-Length: 999999999999\r\n\r\n", 304, ""},
-			{"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbody", 200, "body"},
+			{"HTTP/1.1 204 No Content\r\n\r\n", .No_Content, ""},
+			{"HTTP/1.1 304 Not Modified\r\nContent-Length: 999999999999\r\n\r\n", .Not_Modified, ""},
+			{"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nbody", .OK, "body"},
 		}) {
 		response, error, request, elapsed := framing_fetch(t, .GET, sample.wire, 8)
 		defer surf.response_destroy(&response)
@@ -97,7 +98,7 @@ buffered_body_larger_than_one_turn_arrives_whole :: proc(t: ^testing.T) {
 	response, error, _, _ := framing_fetch(t, .GET, strings.to_string(wire), size)
 	defer surf.response_destroy(&response)
 	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 
 	if !testing.expect_value(t, len(response.body), size) {
 		return

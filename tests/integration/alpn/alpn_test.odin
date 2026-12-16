@@ -83,7 +83,7 @@ alpn_tls_speaks_the_protocol_the_server_selects :: proc(t: ^testing.T) {
 			{tls = {roots = &roots}, timeout = 5 * time.Second},
 		)
 		testing.expectf(t, error.kind == .None, "%v: %v", sample.protocols, error)
-		testing.expect_value(t, response.status, 200)
+		testing.expect_value(t, response.status, .OK)
 		testing.expect_value(t, string(response.body), sample.expected)
 		surf.response_destroy(&response)
 		site.stop(s)

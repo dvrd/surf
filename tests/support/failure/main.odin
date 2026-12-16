@@ -341,7 +341,7 @@ main :: proc() {
 
 		if completion.error.kind == .None {
 			assert(surf.client_take(c, handle, &response).kind == .None)
-			assert(response.status == 200 && string(response.body) == "response")
+			assert(response.status == .OK && string(response.body) == "response")
 		} else if mode == 1 {
 			assert(completion.error.kind == .Allocation_Failed)
 		}

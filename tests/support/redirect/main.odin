@@ -150,7 +150,7 @@ main :: proc() {
 		assert(warmup.error.kind == .None)
 		warmup_response: surf.Response
 		assert(surf.client_take(&c, warmup_handle, &warmup_response).kind == .None)
-		assert(warmup_response.status == 200 && len(warmup_response.body) == 0)
+		assert(warmup_response.status == .OK && len(warmup_response.body) == 0)
 		surf.response_destroy(&warmup_response)
 		assert(surf.client_release(&c, warmup_handle).kind == .None)
 	}
@@ -270,9 +270,9 @@ main :: proc() {
 		assert(taken.kind == .None)
 
 		if mode == "disabled" {
-			assert(response.status == 302 && string(response.body) == "intermediate")
+			assert(response.status == .Found && string(response.body) == "intermediate")
 		} else {
-			assert(response.status == 200)
+			assert(response.status == .OK)
 
 			if method == .HEAD {
 				assert(len(response.body) == 0)

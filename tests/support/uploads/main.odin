@@ -35,7 +35,7 @@ perform :: proc(
 	} else if path == "/stall" {
 		assert(error.phase == .Deadline && error.write_effect == .Unknown)
 	} else {
-		assert(error.kind == .None && response.status == expected_status)
+		assert(error.kind == .None && int(response.status) == expected_status)
 		assert(string(response.body) == "ok")
 	}
 	surf.response_destroy(&response)

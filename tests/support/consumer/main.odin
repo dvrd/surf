@@ -126,7 +126,7 @@ main :: proc() {
 		config,
 		allocator,
 	)
-	assert(error.kind == .None && response.status == 200 && string(response.body) == "/execute")
+	assert(error.kind == .None && response.status == .OK && string(response.body) == "/execute")
 	surf.response_destroy(&response)
 
 	started: surf.Client
@@ -138,7 +138,7 @@ main :: proc() {
 			{method = .GET, url = url(&server, path)},
 			allocator,
 		)
-		assert(error.kind == .None && response.status == 200 && string(response.body) == path)
+		assert(error.kind == .None && response.status == .OK && string(response.body) == path)
 		surf.response_destroy(&response)
 	}
 
@@ -168,7 +168,7 @@ main :: proc() {
 
 	assert(completion.request == handle && completion.error.kind == .None)
 	assert(surf.client_take(&owned, handle, &response).kind == .None)
-	assert(response.status == 200 && string(response.body) == "/owned")
+	assert(response.status == .OK && string(response.body) == "/owned")
 	surf.response_destroy(&response)
 	assert(surf.client_release(&owned, handle).kind == .None)
 	assert(surf.client_close(&owned).kind == .None)

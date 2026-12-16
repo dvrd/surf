@@ -97,7 +97,7 @@ response_take_body_moves_only_the_owned_body :: proc(t: ^testing.T) {
 	testing.expect_value(t, borrowed.body[0], u8(1))
 
 	source := Response {
-		status = 200,
+		status = .OK,
 		headers = {{name = "Content-Type", value = "text/plain"}},
 		body = {9, 8, 7},
 	}

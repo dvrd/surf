@@ -130,7 +130,7 @@ finish :: proc(s: ^State, id: int, response: ^surf.Response, error: surf.HTTP_Er
 	connection := 0
 
 	if error.kind == .None {
-		assert(response.status == 200 && string(response.body) == fmt.tprintf("%d", id))
+		assert(response.status == .OK && string(response.body) == fmt.tprintf("%d", id))
 
 		for field in response.headers {
 			if field.name == "X-Connection" {

@@ -214,7 +214,7 @@ address_policy_defers_a_named_redirect_until_resolution :: proc(t: ^testing.T) {
 	)
 	defer surf.response_destroy(&response)
 	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, string(response.body), "ok")
 	testing.expect_value(t, witness.calls, 2)
 	testing.expect(t, witness.localhost && witness.loopback)

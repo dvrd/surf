@@ -2,10 +2,16 @@
 
 An HTTP client for Odin: HTTP/1.1, HTTP/2 and HTTP/3 (opt-in), with TLS,
 redirects, address policies, streaming bodies and WebSocket sessions. It runs
-on `shared:async`. Callers use surf types. `Config.scope` and
-`Config.allocator_scope` are `async.Budget_Scope`. `Client_Config.notify` is
-an `async.Signal`. Joining a runtime they already run is the other async type
-they pass.
+on `shared:async`. A request, its headers and its method are async's shared
+HTTP types: `surf.Request` is `async.HTTP_Request`, `surf.Header` is
+`async.HTTP_Header` and `surf.Method` is `async.HTTP_Method`, so a request
+built for Saba, auth or async goes to surf as it is. A `surf.Response` holds
+an `async.HTTP_Response` as its `http` field (`status`, `headers`, `trailers`,
+`body`) beside the storage it owns; `status` is an `async.HTTP_Status`, so
+compare it with `.OK`, not `200`. Everything else is surf's own type, except
+`Config.scope` and `Config.allocator_scope` (`async.Budget_Scope`),
+`Client_Config.notify` (an `async.Signal`) and a runtime the caller already
+runs.
 
 surf is pre-1.0. Until v1.0.0 a breaking change raises the minor version.
 
@@ -44,6 +50,10 @@ if error.kind != .None {
 
 value, found := surf.response_header(&response, "Content-Type")
 ```
+
+A plain `CONNECT` and `.Other` are refused with `Invalid_Method`: surf opens
+no tunnel, and `.Other` carries no token to send. `TRACE` is sent, with no
+body.
 
 `execute_upload` sends a body from an `io.Stream` of a known length. It and a
 queued or sourced body require `max_redirects` of 0, because that body cannot

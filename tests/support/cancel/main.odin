@@ -215,7 +215,7 @@ run_client :: proc() {
 	assert(cheap_result.error.kind == .None)
 	response: surf.Response
 	assert(surf.client_take(&c, cheap_handle, &response).kind == .None)
-	assert(response.status == 200 && string(response.body) == "ok")
+	assert(response.status == .OK && string(response.body) == "ok")
 	surf.response_destroy(&response)
 	assert(surf.client_release(&c, cheap_handle).kind == .None)
 	assert(!os.exists(fmt.tprintf("%s/release", dir)))

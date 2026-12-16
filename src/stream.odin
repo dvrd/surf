@@ -93,8 +93,7 @@ client_stream_take_head :: proc(
 	}
 
 	destination.response = {
-		status         = slot.response.status,
-		headers        = slot.response.headers,
+		http           = {status = slot.response.status, headers = slot.response.headers},
 		header_storage = slot.response.header_storage,
 		allocator      = slot.response.allocator,
 	}

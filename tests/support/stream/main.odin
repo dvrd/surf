@@ -707,7 +707,7 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			if error.kind == .None {
 				head_seen = true
 				f.evidence.head_received = true
-				f.evidence.status = f.head.response.status
+				f.evidence.status = int(f.head.response.status)
 				assert(f.head.response.body == nil)
 
 				if value, found := surf.response_header(&f.head.response, "Content-Length");
@@ -718,7 +718,7 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 				}
 
 				if strings.has_prefix(f.mode, "redirect") {
-					assert(f.head.response.status == 200)
+					assert(f.head.response.status == .OK)
 				}
 
 				if f.mode == "credit" {
@@ -850,7 +850,7 @@ fairness :: proc(f: ^Fixture, held: surf.Request_Handle) {
 	response: surf.Response
 	assert(
 		surf.client_take(f.client, cheap, &response).kind == .None &&
-		response.status == 200 &&
+		response.status == .OK &&
 		string(response.body) == "ok",
 	)
 	surf.response_destroy(&response)
@@ -955,7 +955,7 @@ cleanup :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 		encoding, present := surf.response_header(&f.head.response, "Content-Encoding")
 		assert(present && encoding == "gzip")
 		surf.response_destroy(&f.head.response)
-	} else if f.head.response.status != 0 {
+	} else if f.head.response.status != {} {
 		assert(f.head.response.body == nil)
 
 		if strings.has_prefix(f.mode, "late") {
@@ -1002,7 +1002,7 @@ buffered :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	if f.mode == "buffered-short" {
 		assert(
 			error.kind == .Request_Error &&
-			response.status == 0 &&
+			response.status == {} &&
 			response.body == nil &&
 			response.headers == nil &&
 			response.body_storage == nil,
@@ -1015,7 +1015,7 @@ buffered :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	f.request_taken = true
 	f.head.response = response
 	f.evidence.head_received = true
-	f.evidence.status = response.status
+	f.evidence.status = int(response.status)
 	f.evidence.bytes = u64(len(response.body))
 	f.evidence.ended = true
 	sha2.update(&f.hash, response.body)

@@ -83,7 +83,7 @@ response_body_transfer_survives_response_destroy :: proc(t: ^testing.T) {
 response_body_rejection_preserves_original_response :: proc(t: ^testing.T) {
 	borrowed := []u8{'a', 'b'}
 	response := surf.Response {
-		status = 200,
+		status = .OK,
 		body   = borrowed,
 	}
 
@@ -91,7 +91,7 @@ response_body_rejection_preserves_original_response :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.kind, .Invalid_Input)
 	testing.expect(
 		t,
-		response.status == 200 &&
+		response.status == .OK &&
 		raw_data(response.body) == raw_data(borrowed) &&
 		len(response.body) == 2,
 	)

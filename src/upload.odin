@@ -23,7 +23,7 @@ upload_validate :: proc(request: Request, source: Upload_Source) -> HTTP_Error {
 	}
 
 	if source.content_length > 0 &&
-	   !async.http_request_body_allowed(method_async(request.method)) {
+	   !async.http_request_body_allowed(request.method) {
 		return {kind = .Invalid_Method, phase = .Configuration, write_effect = .Not_Sent}
 	}
 

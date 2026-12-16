@@ -16,8 +16,7 @@ response_head_copy :: proc(
 	}
 
 	response^ = {
-		status         = status,
-		headers        = fields,
+		http           = {status = async.HTTP_Status(status), headers = fields},
 		header_storage = storage,
 		allocator      = allocator,
 	}
@@ -47,14 +46,14 @@ response_clone :: proc(source: ^Response, allocator: mem.Allocator) -> (Response
 
 	if failure := response_head_copy(
 		&result,
-		source.status,
-		headers_async(source.headers),
+		int(source.status),
+		source.headers,
 		allocator,
 	); failure.kind != .None {
 		return {}, failure
 	}
 
-	if failure := response_trailers_copy(&result, headers_async(source.trailers));
+	if failure := response_trailers_copy(&result, source.trailers);
 	   failure.kind != .None {
 		response_destroy(&result)
 		return {}, failure
@@ -67,7 +66,7 @@ response_clone :: proc(source: ^Response, allocator: mem.Allocator) -> (Response
 				kind = .Allocation_Failed,
 				allocation = error,
 				phase = .Read,
-				status = source.status,
+				status = int(source.status),
 			}
 		}
 	}

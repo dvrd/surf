@@ -1,38 +1,20 @@
 package surf
 
-// surf's own vocabulary. Every type a caller builds or reads is defined here,
-// so a change in shared:async changes surf's conversions, not its callers.
-// The conversions below are exhaustive switches: a new async value fails
-// surf's build instead of passing through unnamed.
+// surf's own vocabulary, except the request, header and method, which are
+// async's shared HTTP types: a request built for surf is the one async,
+// Saba and auth build. The conversions below are exhaustive switches: a new
+// async value fails surf's build instead of passing through unnamed.
 
 import "core:mem"
 import "core:net"
 import "shared:async"
 import "shared:async/tls"
 
-Method :: enum {
-	GET,
-	POST,
-	PATCH,
-	HEAD,
-	PUT,
-	DELETE,
-	OPTIONS,
-}
-
-Header :: struct {
-	name, value: string,
-}
-
+Method :: async.HTTP_Method
+Header :: async.HTTP_Header
 // Strings and body are borrowed for the duration of the call that takes the
 // request.
-Request :: struct {
-	method:   Method,
-	url:      string,
-	headers:  []Header,
-	trailers: []Header,
-	body:     []u8,
-}
+Request :: async.HTTP_Request
 
 HTTP_Error_Kind :: enum {
 	None,
@@ -407,70 +389,6 @@ body_chunk_error :: proc(error: async.Owned_Chunk_Error) -> Body_Chunk_Error {
 }
 
 // ---- conversions to async ----
-
-#assert(size_of(Header) == size_of(async.HTTP_Header))
-#assert(offset_of(Header, name) == offset_of(async.HTTP_Header, name))
-#assert(offset_of(Header, value) == offset_of(async.HTTP_Header, value))
-
-headers_async :: proc(headers: []Header) -> []async.HTTP_Header {
-	return transmute([]async.HTTP_Header)headers
-}
-
-headers_from_async :: proc(headers: []async.HTTP_Header) -> []Header {
-	return transmute([]Header)headers
-}
-
-method_async :: proc(method: Method) -> async.HTTP_Method {
-	switch method {
-	case .GET:
-		return .GET
-	case .POST:
-		return .POST
-	case .PATCH:
-		return .PATCH
-	case .HEAD:
-		return .HEAD
-	case .PUT:
-		return .PUT
-	case .DELETE:
-		return .DELETE
-	case .OPTIONS:
-		return .OPTIONS
-	}
-
-	return .GET
-}
-
-method_from_async :: proc(method: async.HTTP_Method) -> Method {
-	#partial switch method {
-	case .GET:
-		return .GET
-	case .POST:
-		return .POST
-	case .PATCH:
-		return .PATCH
-	case .HEAD:
-		return .HEAD
-	case .PUT:
-		return .PUT
-	case .DELETE:
-		return .DELETE
-	case .OPTIONS:
-		return .OPTIONS
-	}
-
-	return .GET
-}
-
-request_async :: proc(request: Request) -> async.HTTP_Request {
-	return {
-		method = method_async(request.method),
-		url = request.url,
-		headers = headers_async(request.headers),
-		trailers = headers_async(request.trailers),
-		body = request.body,
-	}
-}
 
 http3_qpack :: proc(qpack: HTTP3_Qpack) -> async.H3_Qpack_Config {
 	return {table_capacity = qpack.table_capacity, blocked_streams = qpack.blocked_streams}

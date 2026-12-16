@@ -32,6 +32,17 @@ request_validate_refuses_framing_and_bad_input_before_send :: proc(t: ^testing.T
 		testing.expect_value(t, error.write_effect, .Not_Sent)
 	}
 
+	// surf opens no tunnel, and Other has no token to send. TRACE is sent.
+	for method in ([]Method{.CONNECT, .Other}) {
+		testing.expect_value(t, request_validate(config, {method = method, url = url}, {}).kind, .Invalid_Method)
+	}
+	testing.expect_value(t, request_validate(config, {method = .TRACE, url = url}, {}).kind, .None)
+	testing.expect_value(
+		t,
+		request_validate(config, {method = .TRACE, url = url, body = body}, {}).kind,
+		.Invalid_Method,
+	)
+
 	bad := []Header{{name = "X-Test", value = "a\r\nb"}}
 	testing.expect_value(
 		t,

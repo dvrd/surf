@@ -12,7 +12,7 @@ response_head_copy_owns_the_fields :: proc(t: ^testing.T) {
 	response: Response
 	error := response_head_copy(&response, 201, headers, context.allocator)
 	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 201)
+	testing.expect_value(t, response.status, .Created)
 	testing.expect_value(t, len(response.headers), 2)
 	testing.expect_value(t, response.headers[0].value, "text/plain")
 	headers[0].value = "changed"
@@ -33,14 +33,14 @@ response_head_copy_owns_the_fields :: proc(t: ^testing.T) {
 @(test)
 response_clone_copies_status_headers_trailers_and_body :: proc(t: ^testing.T) {
 	source := Response {
-		status = 200,
+		status = .OK,
 		headers = {{name = "Content-Type", value = "text/plain"}},
 		trailers = {{name = "X-Done", value = "yes"}},
 		body = {1, 2, 3, 4},
 	}
 	cloned, error := response_clone(&source, context.allocator)
 	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, cloned.status, 200)
+	testing.expect_value(t, cloned.status, .OK)
 	testing.expect_value(t, cloned.headers[0].value, "text/plain")
 	testing.expect_value(t, cloned.trailers[0].value, "yes")
 	testing.expect_value(t, len(cloned.body), 4)

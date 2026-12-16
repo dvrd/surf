@@ -6,28 +6,7 @@ import "core:testing"
 import "shared:async"
 
 @(test)
-method_and_header_conversion_round_trips :: proc(t: ^testing.T) {
-	for method in Method {
-		testing.expect_value(t, method_from_async(method_async(method)), method)
-	}
-
-	headers := []Header {
-		{name = "Accept", value = "text/plain"},
-	}
-	again := headers_from_async(headers_async(headers))
-	testing.expect_value(t, again[0].name, "Accept")
-	testing.expect_value(t, again[0].value, "text/plain")
-
-	request := request_async({
-		method = .PUT,
-		url = "https://example.com/a",
-		headers = headers,
-		body = {1, 2},
-	})
-	testing.expect_value(t, request.method, .PUT)
-	testing.expect_value(t, request.url, "https://example.com/a")
-	testing.expect_value(t, len(request.body), 2)
-
+http3_qpack_converts_to_async :: proc(t: ^testing.T) {
 	qpack := http3_qpack({table_capacity = 99, blocked_streams = 3})
 	testing.expect_value(t, qpack.table_capacity, u32(99))
 	testing.expect_value(t, qpack.blocked_streams, 3)

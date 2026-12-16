@@ -103,7 +103,7 @@ request_fail_keeps_a_published_head_until_it_is_taken :: proc(t: ^testing.T) {
 	slot.phase = .Active
 	slot.head_ready = true
 	slot.head_taken = false
-	slot.response.status = 206
+	slot.response.status = .Partial_Content
 	slot.response.allocator = context.allocator
 	slot.response.headers = make([]Header, 1)
 	slot.response.headers[0] = {
@@ -115,7 +115,7 @@ request_fail_keeps_a_published_head_until_it_is_taken :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, slot.head_ready, true)
 	testing.expect_value(t, slot.head_taken, false)
-	testing.expect_value(t, slot.response.status, 206)
+	testing.expect_value(t, slot.response.status, .Partial_Content)
 	testing.expect_value(t, len(slot.response.headers), 1)
 	testing.expect_value(t, slot.response.headers[0].name, "Content-Type")
 	testing.expect_value(t, slot.response.headers[0].value, "text/plain")
@@ -126,7 +126,7 @@ request_fail_keeps_a_published_head_until_it_is_taken :: proc(t: ^testing.T) {
 	slot.head_ready = true
 	slot.head_taken = true
 	slot.in_completions = false
-	slot.response.status = 206
+	slot.response.status = .Partial_Content
 	request_fail(&s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
-	testing.expect_value(t, slot.response.status, 0)
+	testing.expect_value(t, slot.response.status, {})
 }

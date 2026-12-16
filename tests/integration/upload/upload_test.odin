@@ -140,7 +140,7 @@ upload_streams_fixed_chunks_from_the_source :: proc(t: ^testing.T) {
 	)
 	defer surf.response_destroy(&response)
 	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect(t, producer.largest_request <= surf.UPLOAD_BUFFER_SIZE)
 	testing.expect_value(t, producer.reads, 3)
 	testing.expect_value(t, producer.closes, 0)

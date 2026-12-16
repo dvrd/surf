@@ -394,6 +394,6 @@ public_execute_reaches_localhost_on_ip6_without_dns :: proc(t: ^testing.T) {
 	defer surf.response_destroy(&response)
 
 	testing.expect_value(t, error.kind, surf.HTTP_Error_Kind.None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, string(response.body), "ok")
 }
