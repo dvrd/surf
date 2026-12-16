@@ -154,7 +154,7 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 	config := async.Client_Config {
 		dial = {host = o.dial_host, port = o.port, nameservers = servers},
 		dial_timeout = setup,
-		protocols = {.HTTP1, .H2},
+		protocols = {.HTTP1, .HTTP2},
 		max_connections = s.capacities.connections_per_origin,
 		max_queued = s.capacities.requests,
 		body_idle_timeout = body_idle,
@@ -172,7 +172,7 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 
 	if s.config.address_policy != nil {
 		config.dial.address_policy = origin_policy
-		config.dial.policy_user = o
+		config.dial.address_policy_user = o
 	}
 
 	if o.secure {
@@ -187,7 +187,7 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 
 		if origin_h3(s, o) {
 			if pool := client_h3_pool(s); pool != nil {
-				config.protocols += {.H3}
+				config.protocols += {.HTTP3}
 				config.h3_pool = pool
 			}
 		}

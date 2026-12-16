@@ -170,10 +170,10 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	testing.expect(t, tls.root_cas == &roots._pool)
 	testing.expect(t, !tls.remember_tickets)
 	testing.expect(t, built.dial.address_policy == origin_policy)
-	testing.expect(t, built.dial.policy_user == rawptr(&o))
+	testing.expect(t, built.dial.address_policy_user == rawptr(&o))
 	testing.expect(t, .HTTP1 in built.protocols)
-	testing.expect(t, .H2 in built.protocols)
-	testing.expect(t, .H3 not_in built.protocols)
+	testing.expect(t, .HTTP2 in built.protocols)
+	testing.expect(t, .HTTP3 not_in built.protocols)
 	testing.expect_value(t, built.dial_timeout, 5 * time.Second)
 	testing.expect_value(t, built.max_connections, 3)
 	testing.expect_value(t, built.max_queued, 4)
@@ -194,7 +194,7 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	plain := origin_config(&s, &o)
 	_, plain_tls := plain.dial.tls.?
 	testing.expect(t, !plain_tls)
-	testing.expect(t, .H3 not_in plain.protocols)
+	testing.expect(t, .HTTP3 not_in plain.protocols)
 }
 
 @(test)

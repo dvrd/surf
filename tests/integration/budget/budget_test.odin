@@ -120,7 +120,12 @@ managed_results_charge_full_backing_transfer_without_duplication_and_recover :: 
 	async.budget_release_scope(&a)
 	surf.response_destroy(&response)
 	testing.expect_value(t, string(chunk.data), body)
-	testing.expect_value(t, budget_usage(root).used.bytes, info.backing_bytes)
+	// The chunk's Binding also holds what it charged ahead: its spare.
+	held, held_error := async.budget_retain_allocator(chunk._owned.allocator)
+	assert(held_error == nil)
+	spare := async.budget_stats(held).spare_bytes
+	async.budget_binding_release(&held)
+	testing.expect_value(t, budget_usage(root).used.bytes, info.backing_bytes + spare)
 	surf.body_chunk_release(&chunk)
 	testing.expect_value(t, budget_usage(root).used.bytes, u64(0))
 	recovered, retry := budget_fetch(&peer, allocator, b, limit = 4096)
@@ -210,7 +215,8 @@ covered_arena_is_not_double_wrapped_and_retains_actual_backing_until_arena_destr
 	response, accepted := budget_fetch(&peer, view, a, a)
 	assert(accepted.kind == .None)
 	before := budget_usage(root).used.bytes
-	testing.expect_value(t, before, async.budget_stats(binding).backing_bytes)
+	stats := async.budget_stats(binding)
+	testing.expect_value(t, before, stats.backing_bytes + stats.spare_bytes)
 	chunk, taken := surf.response_take_body(&response)
 	assert(taken.kind == .None)
 	async.budget_release_scope(&a)

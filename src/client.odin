@@ -253,8 +253,8 @@ client_init :: proc(
 	}
 
 	if config.notify != {} {
-		retained, ok := async.signal_retain(config.notify)
-		if !ok {
+		retained, retain_error := async.signal_retain(config.notify)
+		if retain_error != nil {
 			client_state_free(s)
 			return {kind = .Invalid_Config}
 		}
@@ -268,8 +268,8 @@ client_init :: proc(
 		on_done   = client_task_done,
 	}
 
-	wake, created := async.signal_create(runtime, &s.task)
-	if !created {
+	wake, create_error := async.signal_create(runtime, &s.task)
+	if create_error != nil {
 		client_state_free(s)
 		return {kind = .Allocation_Failed}
 	}

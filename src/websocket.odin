@@ -41,7 +41,7 @@ WebSocket_Options :: struct {
 	// More request fields; none may repeat the handshake's own.
 	headers:           []Header,
 	// One whole message, one received frame, the bytes queued for writing and
-	// the fragments of one message.
+	// the fragments of one message. The queue must hold the largest message.
 	max_message_size:  int,
 	max_frame_payload: int,
 	max_queued_bytes:  int,
@@ -531,7 +531,11 @@ client_websocket_subprotocol :: proc(
 // ---- opening ----
 
 websocket_options_valid :: proc(o: WebSocket_Options) -> bool {
+	message := o.max_message_size if o.max_message_size > 0 else async.WS_DEFAULT_MESSAGE_BYTES
+	queued := o.max_queued_bytes if o.max_queued_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
+
 	return(
+		queued >= message &&
 		o.max_message_size >= 0 &&
 		o.max_frame_payload >= 0 &&
 		o.max_queued_bytes >= 0 &&
@@ -783,7 +787,7 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 	if s.config.address_policy != nil {
 		dial.address_policy = websocket_policy
-		dial.policy_user = slot
+		dial.address_policy_user = slot
 	}
 
 	if slot.url.secure {

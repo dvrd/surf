@@ -135,6 +135,16 @@ perform :: proc(
 		allocator,
 	)
 }
+// What the Binding behind allocator charged its scope ahead of its allocations.
+binding_spare :: proc(allocator: mem.Allocator) -> u64 {
+	binding, error := async.budget_retain_allocator(allocator)
+	assert(error == nil)
+	spare := async.budget_stats(binding).spare_bytes
+	async.budget_binding_release(&binding)
+
+	return spare
+}
+
 // One response under a roomy scope: what it retains and the scope's peak.
 calibrate :: proc(
 	mode, url: string,
@@ -147,7 +157,9 @@ calibrate :: proc(
 	response, error := perform(mode, url, ctx.a, allocator)
 	record.calls += 1
 	assert(error.kind == .None && len(response.body) == 1024)
-	retained = usage(ctx.root).used.bytes
+	// A Binding charges its scope in blocks and holds what it charged ahead as
+	// spare: what the response retains is the root's use less that spare.
+	retained = usage(ctx.root).used.bytes - binding_spare(response.allocator)
 	surf.response_destroy(&response)
 	peak = usage(ctx.root).peak.bytes
 	assert(retained > 0 && peak >= retained && usage(ctx.root).used.bytes == 0)
@@ -179,7 +191,7 @@ retained :: proc(mode, url: string, allocator: mem.Allocator, record: ^Record) {
 	assert(known)
 	async.budget_release_scope(&ctx.a)
 	surf.response_destroy(&first)
-	assert(usage(ctx.root).used.bytes == info.backing_bytes)
+	assert(usage(ctx.root).used.bytes == info.backing_bytes + binding_spare(chunk._owned.allocator))
 	for byte in chunk.data {
 		assert(byte == 'B')
 	}
@@ -267,10 +279,12 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	assert(usage(ctx.root).used.streams == 0 && usage(ctx.root).rejected > 0)
 	context.temp_allocator = previous
 	mem.dynamic_arena_destroy(&arena)
-	assert(usage(ctx.root).used.bytes == 0)
+	// The gate's own Binding is still live and keeps its spare until released.
+	assert(usage(ctx.root).used.bytes == async.budget_stats(binding).spare_bytes)
 	managed_retry(url, &arena, managed, ctx.a, record)
 	mem.dynamic_arena_destroy(&arena)
-	assert(usage(ctx.root).used.bytes == 0 && usage(ctx.root).used.streams == 0)
+	assert(usage(ctx.root).used.bytes == async.budget_stats(binding).spare_bytes)
+	assert(usage(ctx.root).used.streams == 0)
 	record.limit, record.peak = usage(ctx.root).limits.bytes, usage(ctx.root).peak.bytes
 	assert(record.peak <= record.limit)
 	async.budget_binding_release(&binding)
@@ -291,7 +305,7 @@ block_cost :: proc(allocator: mem.Allocator) -> u64 {
 	before := usage(ctx.root).used.bytes
 	block, error := mem.alloc(4096, mem.DEFAULT_ALIGNMENT, managed)
 	assert(error == nil)
-	cost := usage(ctx.root).used.bytes - before
+	cost := usage(ctx.root).used.bytes - before - async.budget_stats(binding).spare_bytes
 	assert(mem.free(block, managed) == nil)
 
 	return cost

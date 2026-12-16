@@ -79,14 +79,14 @@ tls_failure_maps_the_engine_cause :: proc(t: ^testing.T) {
 	for cause in async.TLS_General_Error {
 		got := tls_general_failure(cause)
 		switch cause {
+		case .None:
+			testing.expect_value(t, got, .None)
 		case .Nonblocking_Socket:
 			testing.expect_value(t, got, .Nonblocking_Socket)
 		case .Invalid_SNI_Hostname:
 			testing.expect_value(t, got, .Invalid_Server_Name)
 		case .Failed_Key_Share_Generation:
 			testing.expect_value(t, got, .Key_Share_Failed)
-		case .Unsupported_Client_Certificate_Requested:
-			testing.expect_value(t, got, .Client_Certificate_Unsupported)
 		case .Invalid_State, .Destination_Undersized:
 			testing.expect_value(t, got, .Invalid_State)
 		case .Invalid_Input, .Invalid_Config:
@@ -101,8 +101,6 @@ tls_failure_maps_the_engine_cause :: proc(t: ^testing.T) {
 			testing.expect_value(t, got, .Deadline_Unsupported)
 		case .Limit_Exceeded:
 			testing.expect_value(t, got, .Limit_Exceeded)
-		case .Entropy_Unavailable:
-			testing.expect_value(t, got, .Entropy_Unavailable)
 		case .Clock_Unavailable:
 			testing.expect_value(t, got, .Clock_Unavailable)
 		case .Early_Data_Rejected:
@@ -161,14 +159,13 @@ trust_roots_and_credentials_map_loader_failures :: proc(t: ^testing.T) {
 			testing.expect_value(t, got, .Invalid_State)
 		case .Limit_Exceeded:
 			testing.expect_value(t, got, .Limit_Exceeded)
-		case .Nonblocking_Socket:
+		case .None:
 			// The zero general error is nil in the shared-nil TLS union.
 			testing.expect_value(t, got, .None)
-		case .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
-		     .Unsupported_Client_Certificate_Requested, .Destination_Undersized, .Invalid_Input,
-		     .Invalid_Config, .Invalid_Trust_Roots, .Name_Resolution_Failed, .Cancelled,
-		     .Deadline_Unsupported, .Entropy_Unavailable, .Clock_Unavailable, .Early_Data_Rejected,
-		     .Address_Refused:
+		case .Nonblocking_Socket, .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
+		     .Destination_Undersized, .Invalid_Input, .Invalid_Config, .Invalid_Trust_Roots,
+		     .Name_Resolution_Failed, .Cancelled, .Deadline_Unsupported, .Clock_Unavailable,
+		     .Early_Data_Rejected, .Address_Refused:
 			testing.expect_value(t, got, .Invalid_Roots)
 		}
 	}
@@ -189,12 +186,12 @@ trust_roots_and_credentials_map_loader_failures :: proc(t: ^testing.T) {
 			testing.expect_value(t, got, .Invalid_Config)
 		case .Limit_Exceeded:
 			testing.expect_value(t, got, .Capacity)
-		case .Nonblocking_Socket:
+		case .None:
 			testing.expect_value(t, got, .None)
-		case .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
-		     .Unsupported_Client_Certificate_Requested, .Invalid_State, .Destination_Undersized,
-		     .Invalid_Trust_Roots, .Name_Resolution_Failed, .Cancelled, .Deadline_Unsupported,
-		     .Entropy_Unavailable, .Clock_Unavailable, .Early_Data_Rejected, .Address_Refused:
+		case .Nonblocking_Socket, .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
+		     .Invalid_State, .Destination_Undersized, .Invalid_Trust_Roots, .Name_Resolution_Failed,
+		     .Cancelled, .Deadline_Unsupported, .Clock_Unavailable, .Early_Data_Rejected,
+		     .Address_Refused:
 			testing.expect_value(t, got, .Failed)
 		}
 	}
@@ -222,8 +219,7 @@ trust_roots_and_credentials_map_loader_failures :: proc(t: ^testing.T) {
 		case .Input_Limit, .Storage_Limit, .No_Certificate_PEM, .No_Key_PEM, .Key_PEM_Is_Certificate,
 		     .Malformed_PEM, .Malformed_Key, .Unsupported_Key, .Key_Mismatch, .Key_Type_Mismatch:
 			testing.expect_value(t, got, .Invalid_Input)
-		case .Invalid_Index, .Output_Too_Small, .Output_Aliases_Owner, .Signing_Failed,
-		     .Unsupported_Signing_Scheme:
+		case .Invalid_Index, .Output_Too_Small, .Output_Aliases_Owner, .Unsupported_Signing_Scheme:
 			testing.expect_value(t, got, .Failed)
 		}
 	}

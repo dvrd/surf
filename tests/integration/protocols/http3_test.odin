@@ -34,7 +34,7 @@ http3_get_reaches_an_http3_peer :: proc(t: ^testing.T) {
 	s := new(site.Site)
 	defer free(s)
 
-	if !testing.expect(t, site.start(s, {.HTTP1, .H2, .H3})) {
+	if !testing.expect(t, site.start(s, {.HTTP1, .HTTP2, .HTTP3})) {
 		return
 	}
 	defer site.stop(s)
@@ -47,8 +47,8 @@ http3_get_reaches_an_http3_peer :: proc(t: ^testing.T) {
 	testing.expectf(t, error.kind == .None, "%v", error)
 	testing.expect_value(t, response.status, 200)
 	testing.expect_value(t, string(response.body), "HTTP/3")
-	testing.expect_value(t, site.requests(s, .H3), 1)
-	testing.expect_value(t, site.requests(s, .HTTP1) + site.requests(s, .H2), 0)
+	testing.expect_value(t, site.requests(s, .HTTP3), 1)
+	testing.expect_value(t, site.requests(s, .HTTP1) + site.requests(s, .HTTP2), 0)
 }
 
 @(test)
@@ -64,7 +64,7 @@ http3_body_over_the_limit_fails :: proc(t: ^testing.T) {
 	s := new(site.Site)
 	defer free(s)
 
-	if !testing.expect(t, site.start(s, {.HTTP1, .H2, .H3})) {
+	if !testing.expect(t, site.start(s, {.HTTP1, .HTTP2, .HTTP3})) {
 		return
 	}
 	defer site.stop(s)
@@ -97,7 +97,7 @@ http3_get_falls_back_to_tcp_once_and_post_is_not_replayed :: proc(t: ^testing.T)
 	s := new(site.Site)
 	defer free(s)
 
-	if !testing.expect(t, site.start(s, {.HTTP1, .H2})) {
+	if !testing.expect(t, site.start(s, {.HTTP1, .HTTP2})) {
 		return
 	}
 	defer site.stop(s)
@@ -112,7 +112,7 @@ http3_get_falls_back_to_tcp_once_and_post_is_not_replayed :: proc(t: ^testing.T)
 	testing.expect_value(t, response.status, 200)
 	testing.expect(t, string(response.body) == "HTTP/2" || string(response.body) == "HTTP/1.1")
 	surf.response_destroy(&response)
-	tcp := site.requests(s, .HTTP1) + site.requests(s, .H2)
+	tcp := site.requests(s, .HTTP1) + site.requests(s, .HTTP2)
 	testing.expect_value(t, tcp, 1)
 	posted, post_error := surf.execute(
 		{method = .POST, url = site.url(s, "/echo"), body = transmute([]u8)string("once")},
@@ -121,7 +121,7 @@ http3_get_falls_back_to_tcp_once_and_post_is_not_replayed :: proc(t: ^testing.T)
 	surf.response_destroy(&posted)
 	testing.expect(t, post_error.kind != .None)
 	testing.expect(t, post_error.write_effect != .Response_Received)
-	testing.expect_value(t, site.requests(s, .HTTP1) + site.requests(s, .H2), tcp)
+	testing.expect_value(t, site.requests(s, .HTTP1) + site.requests(s, .HTTP2), tcp)
 }
 
 @(test)
@@ -137,7 +137,7 @@ alt_svc_on_the_same_port_opens_http3 :: proc(t: ^testing.T) {
 	s := new(site.Site)
 	defer free(s)
 
-	if !testing.expect(t, site.start(s, {.HTTP1, .H2, .H3})) {
+	if !testing.expect(t, site.start(s, {.HTTP1, .HTTP2, .HTTP3})) {
 		return
 	}
 	defer site.stop(s)
@@ -157,5 +157,5 @@ alt_svc_on_the_same_port_opens_http3 :: proc(t: ^testing.T) {
 	defer surf.response_destroy(&second)
 	testing.expectf(t, second_error.kind == .None, "%v", second_error)
 	testing.expect_value(t, string(second.body), "HTTP/3")
-	testing.expect(t, site.requests(s, .H3) >= 1)
+	testing.expect(t, site.requests(s, .HTTP3) >= 1)
 }

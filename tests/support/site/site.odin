@@ -42,9 +42,9 @@ protocol_name :: proc(p: async.Protocol) -> string {
 	switch p {
 	case .HTTP1:
 		return "HTTP/1.1"
-	case .H2:
+	case .HTTP2:
 		return "HTTP/2"
-	case .H3:
+	case .HTTP3:
 		return "HTTP/3"
 	}
 
@@ -73,7 +73,7 @@ shared_port :: proc() -> int {
 	return 0
 }
 
-// Starts serving protocols (.H3 needs the TCP side too, at the same port).
+// Starts serving protocols (.HTTP3 needs the TCP side too, at the same port).
 start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 	allocator := runtime.heap_allocator()
 
@@ -102,6 +102,8 @@ start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 		tls = async.Accept_TLS_Config{certificates = s.presented[:]},
 		protocols = protocols,
 		quic_port = s.port,
+		// One test binary begins many servers: each plans its own memory.
+		memory_limit = 64 * 1024 * 1024,
 	}
 	s.task = {
 		data = s,

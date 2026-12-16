@@ -81,11 +81,9 @@ TLS_Failure :: enum {
 	Invalid_Trust_Roots,
 	Invalid_Server_Name,
 	Credential_Failed,
-	Client_Certificate_Unsupported,
 	Nonblocking_Socket,
 	Deadline_Unsupported,
-	// The system could not supply randomness, the clock or a key share.
-	Entropy_Unavailable,
+	// The system could not supply the clock or a key share.
 	Clock_Unavailable,
 	Key_Share_Failed,
 	Cancelled,
@@ -444,7 +442,7 @@ method_async :: proc(method: Method) -> async.HTTP_Method {
 }
 
 method_from_async :: proc(method: async.HTTP_Method) -> Method {
-	switch method {
+	#partial switch method {
 	case .GET:
 		return .GET
 	case .POST:
@@ -524,28 +522,14 @@ http_error_kind :: proc(kind: async.HTTP_Error) -> HTTP_Error_Kind {
 		return .Destination_Undersized
 	case .Overlapping_Buffers:
 		return .Overlapping_Buffers
-	case .Dial_Failed:
-		return .Dial_Failed
-	case .TLS_Failed:
-		return .TLS_Failed
 	case .IO_Failed:
 		return .IO_Failed
 	case .Deadline_Failed:
 		return .Deadline_Failed
-	case .Redirect_Limit:
-		return .Redirect_Limit
-	case .Invalid_Redirect:
-		return .Invalid_Redirect
-	case .Unsafe_Redirect:
-		return .Unsafe_Redirect
 	case .Too_Many_Informational:
 		return .Too_Many_Informational
-	case .Unsupported_Content_Encoding:
-		return .Unsupported_Content_Encoding
 	case .Content_Decoding_Failed:
 		return .Content_Decoding_Failed
-	case .Address_Rejected:
-		return .Address_Rejected
 	}
 
 	return .IO_Failed
@@ -577,14 +561,14 @@ tls_failure :: proc(error: async.Error) -> (TLS_Failure, net.Network_Error) {
 
 tls_general_failure :: proc(error: async.TLS_General_Error) -> TLS_Failure {
 	switch error {
+	case .None:
+		return .None
 	case .Nonblocking_Socket:
 		return .Nonblocking_Socket
 	case .Invalid_SNI_Hostname:
 		return .Invalid_Server_Name
 	case .Failed_Key_Share_Generation:
 		return .Key_Share_Failed
-	case .Unsupported_Client_Certificate_Requested:
-		return .Client_Certificate_Unsupported
 	case .Invalid_State:
 		return .Invalid_State
 	case .Destination_Undersized:
@@ -603,8 +587,6 @@ tls_general_failure :: proc(error: async.TLS_General_Error) -> TLS_Failure {
 		return .Deadline_Unsupported
 	case .Limit_Exceeded:
 		return .Limit_Exceeded
-	case .Entropy_Unavailable:
-		return .Entropy_Unavailable
 	case .Clock_Unavailable:
 		return .Clock_Unavailable
 	case .Early_Data_Rejected:
@@ -756,11 +738,12 @@ trust_roots_outcome :: proc(added: bool, error: async.TLS_Error) -> Trust_Roots_
 				return .Invalid_State
 			case .Limit_Exceeded:
 				return .Limit_Exceeded
+			case .None:
+				return .None
 			case .Nonblocking_Socket, .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
-			     .Unsupported_Client_Certificate_Requested, .Destination_Undersized, .Invalid_Input,
-			     .Invalid_Config, .Invalid_Trust_Roots, .Name_Resolution_Failed, .Cancelled,
-			     .Deadline_Unsupported, .Entropy_Unavailable, .Clock_Unavailable, .Early_Data_Rejected,
-			     .Address_Refused:
+			     .Destination_Undersized, .Invalid_Input, .Invalid_Config, .Invalid_Trust_Roots,
+			     .Name_Resolution_Failed, .Cancelled, .Deadline_Unsupported, .Clock_Unavailable,
+			     .Early_Data_Rejected, .Address_Refused:
 				return .Invalid_Roots
 			}
 		}
@@ -791,10 +774,12 @@ credentials_error :: proc(error: async.TLS_Error) -> Credentials_Error {
 			return .Invalid_Config
 		case .Limit_Exceeded:
 			return .Capacity
+		case .None:
+			return .None
 		case .Nonblocking_Socket, .Invalid_SNI_Hostname, .Failed_Key_Share_Generation,
-		     .Unsupported_Client_Certificate_Requested, .Invalid_State, .Destination_Undersized,
-		     .Invalid_Trust_Roots, .Name_Resolution_Failed, .Cancelled, .Deadline_Unsupported,
-		     .Entropy_Unavailable, .Clock_Unavailable, .Early_Data_Rejected, .Address_Refused:
+		     .Invalid_State, .Destination_Undersized, .Invalid_Trust_Roots, .Name_Resolution_Failed,
+		     .Cancelled, .Deadline_Unsupported, .Clock_Unavailable, .Early_Data_Rejected,
+		     .Address_Refused:
 			return .Failed
 		}
 	case async.Certificate_Error:
@@ -818,8 +803,7 @@ credentials_error :: proc(error: async.TLS_Error) -> Credentials_Error {
 		case .Input_Limit, .Storage_Limit, .No_Certificate_PEM, .No_Key_PEM, .Key_PEM_Is_Certificate,
 		     .Malformed_PEM, .Malformed_Key, .Unsupported_Key, .Key_Mismatch, .Key_Type_Mismatch:
 			return .Invalid_Input
-		case .Invalid_Index, .Output_Too_Small, .Output_Aliases_Owner, .Signing_Failed,
-		     .Unsupported_Signing_Scheme:
+		case .Invalid_Index, .Output_Too_Small, .Output_Aliases_Owner, .Unsupported_Signing_Scheme:
 			return .Failed
 		}
 	}

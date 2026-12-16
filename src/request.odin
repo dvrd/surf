@@ -222,7 +222,7 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		&slot.x,
 		&slot.request,
 		length,
-		slot.deadline,
+		{deadline = slot.deadline},
 	)
 	sync.lock(&s.mu)
 

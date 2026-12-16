@@ -70,7 +70,7 @@ alpn_tls_speaks_the_protocol_the_server_selects :: proc(t: ^testing.T) {
 	for sample in ([]struct {
 			protocols: bit_set[async.Protocol],
 			expected:  string,
-		}{{{.HTTP1}, "HTTP/1.1"}, {{.H2}, "HTTP/2"}, {{.HTTP1, .H2}, "HTTP/2"}}) {
+		}{{{.HTTP1}, "HTTP/1.1"}, {{.HTTP2}, "HTTP/2"}, {{.HTTP1, .HTTP2}, "HTTP/2"}}) {
 		s := new(site.Site)
 		defer free(s)
 

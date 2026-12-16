@@ -447,7 +447,7 @@ ws_case_options :: proc(h: ^Ws_Test, mode: Ws_Peer_Mode) -> WebSocket_Options {
 		h.write_text = "hello-from-client"
 		h.expect_read = "hello-from-server"
 	case .Queue:
-		options.max_message_size = 16
+		options.max_message_size = 8
 		options.max_queued_bytes = 8
 	case .Too_Big:
 		options.max_message_size = 16
@@ -1829,9 +1829,9 @@ ws_owa_start :: proc(t: ^testing.T, owa: ^Ws_Owa) -> bool {
 		on_done = ws_owa_task_done,
 	}
 
-	wake, created := async.signal_create(&owa.rt, &owa.task)
-	testing.expect(t, created)
-	if !created {
+	wake, create_error := async.signal_create(&owa.rt, &owa.task)
+	testing.expect_value(t, create_error, nil)
+	if create_error != nil {
 		return false
 	}
 
@@ -2137,6 +2137,8 @@ websocket_options_valid_allows_ping_off_and_refuses_a_negative_bound :: proc(t: 
 	testing.expect(t, !websocket_options_valid({handshake_timeout = -time.Second}))
 	testing.expect(t, !websocket_options_valid({handshake_timeout = WEBSOCKET_PING_OFF}))
 	testing.expect(t, !websocket_options_valid({max_message_size = -1}))
+	testing.expect(t, !websocket_options_valid({max_message_size = 16, max_queued_bytes = 8}))
+	testing.expect(t, websocket_options_valid({max_message_size = 8, max_queued_bytes = 8}))
 	testing.expect(t, !websocket_options_valid({ping_interval = -time.Second}))
 }
 
