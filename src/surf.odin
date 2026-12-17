@@ -47,7 +47,7 @@ Config :: struct {
 	// together for each new connection, always capped by the total deadline.
 	setup_timeout:       time.Duration,
 	// Zero leaves a response body bounded by timeout alone. A positive value
-	// also fails the request with Deadline_Failed when the body sends no octet
+	// also fails the request with phase .Deadline when the body sends no octet
 	// for this long while the caller reads. Time the caller spends not reading
 	// does not count.
 	body_idle_timeout:   time.Duration,
@@ -74,8 +74,9 @@ Config :: struct {
 	// Trusted coverage for a caller arena whose BOTH backings are charged.
 	// This reference does not extend the arena/storage lifetime.
 	allocator_scope:     async.Budget_Scope,
-	// Explicit HTTP/3. Default off. Cleartext is refused. A GET or HEAD without a
-	// body falls back to TCP once when nothing reached the wire.
+	// Explicit HTTP/3. Default off. Cleartext is refused. A request goes to TCP
+	// once when none of it was sent or the server said it did not process it,
+	// and no part of a body was handed over.
 	http3:               bool,
 	http3_qpack:         async.H3_Qpack_Config,
 	http3_ecn:           bool,

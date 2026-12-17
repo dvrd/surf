@@ -122,7 +122,7 @@ WebSocket_Result :: struct {
 	error:   async.Error,
 	// ws_dial_failure, when the dial itself failed. status is ws_dial_status.
 	failure: async.Error,
-	status:  int,
+	status:  async.HTTP_Status,
 	close:   async.WS_Close,
 }
 
@@ -1176,7 +1176,7 @@ websocket_error :: proc(result: WebSocket_Result) -> WebSocket_Error {
 	detail := result.failure if result.failure != nil else result.error
 	reported := WebSocket_Error {
 		cause  = detail,
-		status = async.HTTP_Status(result.status),
+		status = result.status,
 		close  = result.close,
 	}
 

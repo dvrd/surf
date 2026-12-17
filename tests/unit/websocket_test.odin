@@ -2178,7 +2178,7 @@ websocket_error_names_the_cause :: proc(t: ^testing.T) {
 	testing.expect_value(t, websocket_error({error = .EOF}).kind, .Peer_Closed)
 	testing.expect_value(t, websocket_error({error = .Deadline_Exceeded}).kind, .Timeout)
 	testing.expect_value(t, websocket_error({error = .Policy_Refused}).kind, .Address_Rejected)
-	testing.expect_value(t, websocket_error({error = .Policy_Refused, status = 401}).kind, .Refused)
+	testing.expect_value(t, websocket_error({error = .Policy_Refused, status = .Unauthorized}).kind, .Refused)
 	testing.expect_value(
 		t,
 		websocket_error({error = .Policy_Refused, failure = async.WS_Upgrade_Error.Missing_Accept}).kind,

@@ -138,19 +138,19 @@ begin_error_keeps_a_config_refusal_that_has_no_http_detail :: proc(t: ^testing.T
 response_body_size_is_known_only_when_a_body_follows :: proc(t: ^testing.T) {
 	slot: Slot
 	slot.method = .GET
-	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = 9}), 9)
-	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = -1}), 0)
-	testing.expect_value(t, response_body_size(&slot, {status = 304, content_length = 9}), 0)
+	testing.expect_value(t, response_body_size(&slot, {status = .OK, content_length = 9}), 9)
+	testing.expect_value(t, response_body_size(&slot, {status = .OK, content_length = -1}), 0)
+	testing.expect_value(t, response_body_size(&slot, {status = .Not_Modified, content_length = 9}), 0)
 	testing.expect_value(
 		t,
-		response_body_size(&slot, {status = 200, content_length = 9, coding = .Gzip}),
+		response_body_size(&slot, {status = .OK, content_length = 9, coding = .Gzip}),
 		0,
 	)
 	slot.stream = true
-	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = 9}), 0)
+	testing.expect_value(t, response_body_size(&slot, {status = .OK, content_length = 9}), 0)
 	slot.stream = false
 	slot.method = .HEAD
-	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = 9}), 0)
+	testing.expect_value(t, response_body_size(&slot, {status = .OK, content_length = 9}), 0)
 }
 
 @(test)

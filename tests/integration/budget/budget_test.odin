@@ -272,7 +272,7 @@ surf_body_bytes_round_trip_through_the_async_http_exchange :: proc(t: ^testing.T
 	assert(http_scope_error == .None)
 	ex: async.Exchange_Body
 	assert(async.exchange_init(&ex, .GET, {scope = http_scope}, allocator) == nil)
-	assert(async.exchange_respond(&ex, {status = 200, content_length = 4}) == nil)
+	assert(async.exchange_respond(&ex, {status = .OK, content_length = 4}) == nil)
 	assert(async.exchange_submit(&ex, &moved) == .Accepted)
 	testing.expect(t, moved.allocator.procedure == nil && moved.data == nil)
 	bytes, available := async.exchange_body(&ex)
