@@ -149,7 +149,7 @@ websocket_open_rejects_bad_requests_synchronously :: proc(t: ^testing.T) {
 	testing.expect(t, error_cause(insecure.http) == async.HTTP_Error.Insecure_URL)
 	_, empty := client_websocket_open(&c, "wss:///ws", {}, &op)
 	testing.expect_value(t, empty.kind, .Invalid_Config)
-	_, negative := client_websocket_open(&c, url, {max_message_size = -1}, &op)
+	_, negative := client_websocket_open(&c, url, {max_message_bytes = -1}, &op)
 	testing.expect_value(t, negative.kind, .Invalid_Config)
 	_, timeout := client_websocket_open(&c, url, {message_timeout = -time.Second}, &op)
 	testing.expect_value(t, timeout.kind, .Invalid_Config)
@@ -443,14 +443,14 @@ ws_case_options :: proc(h: ^Ws_Test, mode: Ws_Peer_Mode) -> WebSocket_Options {
 
 	switch mode {
 	case .Echo:
-		options.max_frame_payload = 5
+		options.max_frame_bytes = 5
 		h.write_text = "hello-from-client"
 		h.expect_read = "hello-from-server"
 	case .Queue:
-		options.max_message_size = 8
-		options.max_queued_bytes = 8
+		options.max_message_bytes = 8
+		options.max_output_bytes = 8
 	case .Too_Big:
-		options.max_message_size = 16
+		options.max_message_bytes = 16
 	case .Slow:
 		options.handshake_timeout = time.Second
 	case .Bad_Accept,
@@ -660,7 +660,7 @@ ws_tls_echo :: proc(t: ^testing.T, url: string, roots: ^async.Cert_Pool, named: 
 
 	options := WebSocket_Options {
 		subprotocols      = h.protocols[:],
-		max_frame_payload = 4,
+		max_frame_bytes = 4,
 		handshake_timeout = 5 * time.Second,
 		idle_timeout      = 5 * time.Second,
 		write_timeout     = 5 * time.Second,
@@ -2136,9 +2136,9 @@ websocket_options_valid_allows_ping_off_and_refuses_a_negative_bound :: proc(t: 
 	testing.expect(t, websocket_options_valid({ping_interval = WEBSOCKET_PING_OFF}))
 	testing.expect(t, !websocket_options_valid({handshake_timeout = -time.Second}))
 	testing.expect(t, !websocket_options_valid({handshake_timeout = WEBSOCKET_PING_OFF}))
-	testing.expect(t, !websocket_options_valid({max_message_size = -1}))
-	testing.expect(t, !websocket_options_valid({max_message_size = 16, max_queued_bytes = 8}))
-	testing.expect(t, websocket_options_valid({max_message_size = 8, max_queued_bytes = 8}))
+	testing.expect(t, !websocket_options_valid({max_message_bytes = -1}))
+	testing.expect(t, !websocket_options_valid({max_message_bytes = 16, max_output_bytes = 8}))
+	testing.expect(t, websocket_options_valid({max_message_bytes = 8, max_output_bytes = 8}))
 	testing.expect(t, !websocket_options_valid({ping_interval = -time.Second}))
 }
 
@@ -2178,7 +2178,7 @@ websocket_error_names_the_cause :: proc(t: ^testing.T) {
 	testing.expect_value(t, websocket_error({error = .EOF}).kind, .Peer_Closed)
 	testing.expect_value(t, websocket_error({error = .Deadline_Exceeded}).kind, .Timeout)
 	testing.expect_value(t, websocket_error({error = .Policy_Refused}).kind, .Address_Rejected)
-	testing.expect_value(t, websocket_error({error = .Policy_Refused, status = 401}).kind, .Refused)
+	testing.expect_value(t, websocket_error({error = .Policy_Refused, status = .Unauthorized}).kind, .Refused)
 	testing.expect_value(
 		t,
 		websocket_error({error = .Policy_Refused, failure = async.WS_Upgrade_Error.Missing_Accept}).kind,

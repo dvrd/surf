@@ -502,7 +502,7 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		return false
 	}
 
-	status := async.HTTP_Status(head.status)
+	status := head.status
 	slot.last_status = status
 	slot.head_parsed = true
 
@@ -682,8 +682,8 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 response_body_size :: proc(slot: ^Slot, head: async.Client_Response) -> i64 {
 	if slot.stream ||
 	   slot.method == .HEAD ||
-	   head.status == 204 ||
-	   head.status == 304 ||
+	   head.status == .No_Content ||
+	   head.status == .Not_Modified ||
 	   head.coding != .Identity {
 		return 0
 	}

@@ -627,9 +627,9 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 		return refuse(.Invalid_Trailer)
 	}
 
-	// A plain CONNECT opens a tunnel, which surf does not, and Other has no
+	// A plain CONNECT opens a tunnel, which surf does not, and Unknown has no
 	// token to send.
-	if request.method == .CONNECT || request.method == .Other {
+	if request.method == .CONNECT || request.method == .Unknown {
 		return refuse(.Invalid_Method)
 	}
 
@@ -783,13 +783,7 @@ slot_attach :: proc(
 	}
 
 	if options.stream {
-		if .Gzip in options.limits.decoding {
-			slot.decode += {.Gzip}
-		}
-
-		if .Brotli in options.limits.decoding {
-			slot.decode += {.Brotli}
-		}
+		slot.decode = options.limits.decoding - {.Identity}
 	}
 }
 

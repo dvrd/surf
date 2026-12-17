@@ -241,7 +241,7 @@ handler :: proc(
 	}
 
 	head := async.HTTP_Response_Head {
-		status = 200,
+		status = .OK,
 		content_length = i64(len(body)),
 	}
 	alt: [1]async.HTTP_Header

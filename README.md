@@ -237,7 +237,7 @@ socket, error := surf.client_websocket_open(
 ```
 
 - `client_websocket_read` completes with one whole message copied into the
-  buffer. A message is at most `max_message_size`, 256 KiB unless set.
+  buffer. A message is at most `max_message_bytes`, 256 KiB unless set.
 - `client_websocket_write` completes once the message is queued.
 - `client_websocket_close` sends any queued messages, then the Close
   handshake.
