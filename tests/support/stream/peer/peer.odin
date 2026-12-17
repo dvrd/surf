@@ -3278,9 +3278,11 @@ redirects :: proc(f: ^Fixture) {
 	if f.mode == "redirect-deadline" {
 		time.sleep(600 * time.Millisecond)
 	}
+	// The client may close once it has read the head, so a body that cannot be
+	// written is no failure.
 	if f.mode == "redirect-malformed" {
 		write_head(&first, 302, 16, fields)
-		must_write(&first, bytes_of("bad"))
+		write_all(&first, bytes_of("bad"))
 		close_link(&first)
 		f.intermediate_sent = true
 		return
@@ -3292,13 +3294,13 @@ redirects :: proc(f: ^Fixture) {
 		extra_fields: [640]u8
 		gzip_fields := fmt.bprintf(extra_fields[:], "%sContent-Encoding: gzip\r\n", fields)
 		write_head(&first, 302, len(payload), gzip_fields)
-		must_write(&first, payload[:])
+		write_all(&first, payload[:])
 		close_link(&first)
 		f.intermediate_sent = true
 		return
 	}
 	write_head(&first, 302, 4, fields)
-	must_write(&first, bytes_of("skip"))
+	write_all(&first, bytes_of("skip"))
 	close_link(&first)
 	f.intermediate_sent = true
 	marker(f, "intermediate-written")
