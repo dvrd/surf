@@ -51,7 +51,7 @@ head_never_waits_for_representation_body :: proc(t: ^testing.T) {
 		}) {
 		response, error, request, elapsed := framing_fetch(t, .HEAD, wire, 8)
 		defer surf.response_destroy(&response)
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error.cause == nil)
 		testing.expect_value(t, response.status, .OK)
 		testing.expect_value(t, len(response.body), 0)
 		testing.expect(t, elapsed < 2 * time.Second)
@@ -72,7 +72,7 @@ status_without_body_and_ordinary_body_frame_by_status_and_length :: proc(t: ^tes
 		}) {
 		response, error, request, elapsed := framing_fetch(t, .GET, sample.wire, 8)
 		defer surf.response_destroy(&response)
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error.cause == nil)
 		testing.expect_value(t, response.status, sample.status)
 		testing.expect_value(t, string(response.body), sample.body)
 		testing.expect(t, elapsed < 2 * time.Second)
@@ -97,7 +97,7 @@ buffered_body_larger_than_one_turn_arrives_whole :: proc(t: ^testing.T) {
 
 	response, error, _, _ := framing_fetch(t, .GET, strings.to_string(wire), size)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, response.status, .OK)
 
 	if !testing.expect_value(t, len(response.body), size) {

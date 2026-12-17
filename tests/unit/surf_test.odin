@@ -7,7 +7,7 @@ import "shared:async"
 
 @(test)
 config_validate_accepts_zero_and_refuses_bounds :: proc(t: ^testing.T) {
-	testing.expect_value(t, config_validate({}).kind, .None)
+	testing.expect(t, config_validate({}).cause == nil)
 	testing.expect_value(t, effective_timeout({}), 30 * time.Second)
 	testing.expect_value(t, effective_timeout({timeout = time.Second}), time.Second)
 	testing.expect_value(t, effective_body_limit({}), async.HTTP_DEFAULT_MAX_BODY_SIZE)
@@ -27,12 +27,12 @@ config_validate_accepts_zero_and_refuses_bounds :: proc(t: ^testing.T) {
 			{resolver = {name_servers = servers[:]}},
 		}) {
 		error := config_validate(sample)
-		testing.expect_value(t, error.kind, .Invalid_Config)
+		testing.expect(t, error_cause(error) == async.HTTP_Error.Invalid_Config)
 		testing.expect_value(t, error.phase, .Configuration)
 		testing.expect_value(t, error.write_effect, .Not_Sent)
 	}
 
-	testing.expect_value(t, config_validate({max_redirects = async.HTTP_MAX_REDIRECTS}).kind, .None)
+	testing.expect(t, config_validate({max_redirects = async.HTTP_MAX_REDIRECTS}).cause == nil)
 }
 
 @(test)
@@ -78,22 +78,22 @@ response_header_and_trailer_match_without_case :: proc(t: ^testing.T) {
 
 @(test)
 http_protocol_error_keeps_an_http_cause :: proc(t: ^testing.T) {
-	testing.expect_value(t, http_protocol_error(.None).kind, .None)
+	testing.expect(t, http_protocol_error(.None).cause == nil)
 	error := http_protocol_error(.Body_Oversized)
-	testing.expect_value(t, error.kind, .Body_Oversized)
+	testing.expect(t, error_cause(error) == async.HTTP_Error.Body_Oversized)
 	testing.expect_value(t, error.phase, .Protocol)
 }
 
 @(test)
 response_take_body_moves_only_the_owned_body :: proc(t: ^testing.T) {
 	_, missing := response_take_body(nil)
-	testing.expect_value(t, missing.kind, .Invalid_Input)
+	testing.expect(t, missing == async.Owned_Error.Invalid_Input)
 
 	borrowed := Response {
 		body = []u8{1},
 	}
 	_, refused := response_take_body(&borrowed)
-	testing.expect_value(t, refused.kind, .Invalid_Input)
+	testing.expect(t, refused == async.Owned_Error.Invalid_Input)
 	testing.expect_value(t, borrowed.body[0], u8(1))
 
 	source := Response {
@@ -102,17 +102,17 @@ response_take_body_moves_only_the_owned_body :: proc(t: ^testing.T) {
 		body = {9, 8, 7},
 	}
 	cloned, failure := response_clone(&source, context.allocator)
-	testing.expect_value(t, failure.kind, .None)
+	testing.expect(t, failure.cause == nil)
 
 	chunk, taken := response_take_body(&cloned)
-	testing.expect_value(t, taken.kind, .None)
-	testing.expect(t, body_chunk_valid(&chunk))
+	testing.expect(t, taken == nil)
+	testing.expect(t, async.owned_valid(&chunk))
 	testing.expect_value(t, len(chunk.data), 3)
 	testing.expect_value(t, chunk.data[0], u8(9))
 	testing.expect_value(t, len(cloned.body), 0)
 	value, ok := response_header(&cloned, "Content-Type")
 	testing.expect(t, ok && value == "text/plain")
 
-	body_chunk_release(&chunk)
+	async.owned_destroy(&chunk)
 	response_destroy(&cloned)
 }

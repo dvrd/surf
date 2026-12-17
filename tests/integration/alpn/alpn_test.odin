@@ -47,12 +47,10 @@ upload_producer :: proc(
 	return 0, .Unsupported
 }
 
-alpn_roots :: proc(t: ^testing.T, roots: ^surf.Trust_Roots) -> bool {
-	return testing.expect_value(
-		t,
-		surf.trust_roots_load_file(roots, "tests/support/http3/localhost.pem"),
-		surf.Trust_Roots_Error.None,
-	)
+alpn_roots :: proc(t: ^testing.T, roots: ^async.Cert_Pool) -> bool {
+	added, _ := async.cert_pool_load_file(roots, "tests/support/http3/localhost.pem")
+
+	return testing.expect(t, added)
 }
 
 // Over TLS the client offers h2 and http/1.1 and speaks whichever the server
@@ -60,8 +58,8 @@ alpn_roots :: proc(t: ^testing.T, roots: ^surf.Trust_Roots) -> bool {
 @(test)
 alpn_tls_speaks_the_protocol_the_server_selects :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
-	roots: surf.Trust_Roots
-	defer surf.trust_roots_destroy(&roots)
+	roots: async.Cert_Pool
+	defer async.cert_pool_destroy(&roots)
 
 	if !alpn_roots(t, &roots) {
 		return
@@ -82,7 +80,7 @@ alpn_tls_speaks_the_protocol_the_server_selects :: proc(t: ^testing.T) {
 			{method = .GET, url = site.url(s, "/protocol")},
 			{tls = {roots = &roots}, timeout = 5 * time.Second},
 		)
-		testing.expectf(t, error.kind == .None, "%v: %v", sample.protocols, error)
+		testing.expectf(t, error.cause == nil, "%v: %v", sample.protocols, error)
 		testing.expect_value(t, response.status, .OK)
 		testing.expect_value(t, string(response.body), sample.expected)
 		surf.response_destroy(&response)
@@ -108,7 +106,7 @@ alpn_cleartext_is_http1 :: proc(t: ^testing.T) {
 		{allow_http = true, timeout = 3 * time.Second},
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error.cause == nil)
 	request := loopback.server_last(&peer, context.temp_allocator)
 	testing.expect(t, strings.has_prefix(request, "GET /plain HTTP/1.1\r\n"))
 	_, upgrade := loopback.header_value(request, "Upgrade")
@@ -128,7 +126,7 @@ alpn_http3_over_cleartext_is_refused_before_reading_upload_source :: proc(t: ^te
 		{allow_http = true, http3 = true},
 	)
 	surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .Insecure_URL)
+	testing.expect(t, surf.error_cause(error) == async.HTTP_Error.Insecure_URL)
 	testing.expect_value(t, error.phase, .Configuration)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 	testing.expect_value(t, producer.reads, 0)

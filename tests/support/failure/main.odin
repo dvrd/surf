@@ -339,11 +339,11 @@ main :: proc() {
 			assert(refused.kind == .Closed)
 		}
 
-		if completion.error.kind == .None {
+		if completion.error.cause == nil {
 			assert(surf.client_take(c, handle, &response).kind == .None)
 			assert(response.status == .OK && string(response.body) == "response")
 		} else if mode == 1 {
-			assert(completion.error.kind == .Allocation_Failed)
+			assert(surf.error_cause(completion.error) == mem.Allocator_Error.Out_Of_Memory)
 		}
 
 		assert(surf.client_release(c, handle).kind == .None)
@@ -378,7 +378,7 @@ main :: proc() {
 	assert(async.destroy(&r) == nil)
 
 	// The taken response keeps its allocations after the client is gone.
-	if mode != 10 && completion.error.kind == .None {
+	if mode != 10 && completion.error.cause == nil {
 		assert(p.live > 0 && string(response.body) == "response")
 	}
 
@@ -390,13 +390,12 @@ main :: proc() {
 	assert(os.write_entire_file(fmt.tprintf("%s/done", dir), "done") == nil)
 	fmt.print("{")
 	fmt.printf(
-		"\"point\":%d,\"mode\":%d,\"calls\":%d,\"hits\":%d,\"error\":\"%v\",\"transport\":\"%v\",\"phase\":\"%v\",\"take\":\"%v\",\"fd_zero\":true,\"header_freed\":true,\"heap_zero\":true,\"sizes\":[",
+		"\"point\":%d,\"mode\":%d,\"calls\":%d,\"hits\":%d,\"error\":\"%v\",\"phase\":\"%v\",\"take\":\"%v\",\"fd_zero\":true,\"header_freed\":true,\"heap_zero\":true,\"sizes\":[",
 		point,
 		mode,
 		count,
 		hits,
-		completion.error.kind,
-		completion.error.transport,
+		completion.error.cause,
 		completion.error.phase,
 		take_kind,
 	)

@@ -3,7 +3,9 @@ package tests
 import "../../support/loopback"
 import "base:runtime"
 import "core:fmt"
+import "core:mem"
 import "core:testing"
+import "shared:async"
 import "core:time"
 import "shared:surf"
 
@@ -14,7 +16,7 @@ setup_negative_timeout_rejected_before_io :: proc(t: ^testing.T) {
 		{setup_timeout = -time.Second},
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .Invalid_Config)
+	testing.expect(t, surf.error_cause(error) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, error.phase, .Configuration)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 }
@@ -39,9 +41,8 @@ setup_nil_response_allocator_failure_is_typed :: proc(t: ^testing.T) {
 		runtime.nil_allocator(),
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .Allocation_Failed)
-	testing.expect_value(t, error.allocation, .Out_Of_Memory)
-	testing.expect_value(t, error.status, 200)
+	testing.expect(t, surf.error_cause(error) == mem.Allocator_Error.Out_Of_Memory)
+	testing.expect_value(t, error.status, .OK)
 	testing.expect_value(t, error.write_effect, .Response_Received)
 	testing.expect_value(t, loopback.server_requests(&peer), 1)
 }

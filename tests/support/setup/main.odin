@@ -9,6 +9,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:time"
+import "shared:async"
 import "shared:surf"
 
 count_fds :: proc() -> int {
@@ -32,12 +33,13 @@ main :: proc() {
 	mode := os.args[1]
 	port, parsed := strconv.parse_int(os.args[2])
 	assert(parsed)
-	roots := new(surf.Trust_Roots)
+	roots := new(async.Cert_Pool)
 	defer free(roots)
-	defer surf.trust_roots_destroy(roots)
+	defer async.cert_pool_destroy(roots)
 
 	if strings.has_prefix(mode, "tls") {
-		assert(surf.trust_roots_load_file(roots, os.args[3]) == .None)
+		roots_added, _ := async.cert_pool_load_file(roots, os.args[3])
+		assert(roots_added)
 	}
 
 	assert(nbio.acquire_thread_event_loop() == nil)

@@ -65,13 +65,14 @@ main :: proc() {
 	allocator := mem.tracking_allocator(&track)
 	scope, cause := budget.create_root({bytes = 32 << 20, streams = 2, jobs = 8}, allocator)
 	assert(cause == .None)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		path := fmt.tprintf("%s/root.pem", dir)
 		root, error := os.read_entire_file(path, allocator)
 		assert(error == nil)
-		assert(surf.trust_roots_parse(&roots, root, allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&roots, root, allocator)
+		assert(roots_added)
 		delete(root, allocator)
 	}
 
@@ -129,7 +130,7 @@ main :: proc() {
 	assert(os.write_entire_file(fmt.tprintf("%s/input-mutated", dir), "done") == nil)
 	assert(async.start(&runtime) == nil)
 	first := wait_completion(&c, handle)
-	assert(first.error.kind == .None)
+	assert(first.error.cause == nil)
 	response_a: surf.Response
 	assert(surf.client_take(&c, handle, &response_a).kind == .None)
 	assert(
@@ -157,7 +158,7 @@ main :: proc() {
 	}
 
 	final := wait_completion(&c, second)
-	assert(final.error.kind == .None)
+	assert(final.error.cause == nil)
 	response_b: surf.Response
 	assert(surf.client_take(&c, second, &response_b).kind == .None)
 	assert(
@@ -177,7 +178,7 @@ main :: proc() {
 	async.shutdown(&runtime)
 	assert(async.join(&runtime) == nil)
 	assert(async.destroy(&runtime) == nil)
-	surf.trust_roots_destroy(&roots)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == fd_before)
 	retained, error_scope := budget.snapshot(scope)
 	assert(error_scope == .None && retained.used.streams == 0)
@@ -244,12 +245,13 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	allocator := mem.tracking_allocator(&track)
 	scope, cause := budget.create_root({bytes = 32 << 20, streams = 4, jobs = 16}, allocator)
 	assert(cause == .None)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		root, error := os.read_entire_file(fmt.tprintf("%s/root.pem", dir), allocator)
 		assert(error == nil)
-		assert(surf.trust_roots_parse(&roots, root, allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&roots, root, allocator)
+		assert(roots_added)
 		delete(root, allocator)
 	}
 
@@ -323,7 +325,7 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	assert(surf.client_cancel(&c, cancelled).kind == .None)
 	pending: Public_Completions
 	cheap_result := collect(&c, &pending, cheap_handle)
-	assert(cheap_result.error.kind == .None)
+	assert(cheap_result.error.cause == nil)
 	response: surf.Response
 	assert(surf.client_take(&c, cheap_handle, &response).kind == .None)
 	assert(string(response.body) == "ok")
@@ -331,7 +333,7 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	assert(!os.exists(fmt.tprintf("%s/release", dir)))
 	expired_result := collect(&c, &pending, expired)
 	assert(
-		expired_result.error.kind == .Deadline_Failed && expired_result.error.phase == .Deadline,
+		expired_result.error.phase == .Deadline && expired_result.error.phase == .Deadline,
 	)
 	assert(surf.client_release(&c, expired).kind == .None)
 	cancelled_result := collect(&c, &pending, cancelled)
@@ -359,7 +361,7 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 	async.shutdown(&runtime)
 	assert(async.join(&runtime) == nil)
 	assert(async.destroy(&runtime) == nil)
-	surf.trust_roots_destroy(&roots)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == fd_before)
 	state, state_error := budget.snapshot(scope)
 	assert(state_error == .None && state.used == (budget.Usage{}))

@@ -7,6 +7,7 @@ import "core:mem"
 import "core:net"
 import "core:strings"
 import "core:testing"
+import "shared:async"
 import "core:time"
 import "shared:surf"
 
@@ -38,7 +39,7 @@ invalid_config_is_not_sent :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.phase, .Configuration)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 	_, insecure := surf.execute({method = .POST, url = "http://127.0.0.1/"}, {})
-	testing.expect_value(t, insecure.kind, .Insecure_URL)
+	testing.expect(t, surf.error_cause(insecure) == async.HTTP_Error.Insecure_URL)
 	testing.expect_value(t, insecure.phase, .Configuration)
 	testing.expect_value(t, insecure.write_effect, .Not_Sent)
 }
@@ -49,12 +50,12 @@ invalid_config_is_not_sent :: proc(t: ^testing.T) {
 public_execute_distinguishes_read_and_timeout_after_the_write :: proc(t: ^testing.T) {
 	for sample in ([]struct {
 			action: loopback.Action,
-			kind:   surf.HTTP_Error_Kind,
+			cause:  async.Error,
 			phase:  surf.HTTP_Phase,
 		} {
-			{.Close, .Unexpected_EOF, .Read},
-			{.Reset, .IO_Failed, .Read},
-			{.Silent, .Deadline_Failed, .Deadline},
+			{.Close, async.HTTP_Error.Unexpected_EOF, .Read},
+			{.Reset, net.TCP_Recv_Error.Connection_Closed, .Read},
+			{.Silent, .Deadline_Exceeded, .Deadline},
 		}) {
 		peer: Outcome_Peer
 
@@ -66,10 +67,10 @@ public_execute_distinguishes_read_and_timeout_after_the_write :: proc(t: ^testin
 			{method = .POST, url = peer.url, body = transmute([]u8)string("payload")},
 			{allow_http = true, timeout = 500 * time.Millisecond},
 		)
-		testing.expect_value(t, error.kind, sample.kind)
+		testing.expectf(t, surf.error_cause(error) == sample.cause, "%v: %v", sample.action, error.cause)
 		testing.expect_value(t, error.phase, sample.phase)
 		testing.expect_value(t, error.write_effect, .Unknown)
-		testing.expect_value(t, error.status, 0)
+		testing.expect_value(t, error.status, .None)
 		testing.expect_value(t, loopback.server_requests(&peer.server), 1)
 		outcome_stop(&peer)
 	}
@@ -160,7 +161,7 @@ public_execute_retains_observed_status_after_body_failure :: proc(t: ^testing.T)
 		testing.expectf(t, error.phase == sample.phase, "%q: phase %v", sample.wire, error.phase)
 		testing.expectf(
 			t,
-			error.status == sample.status,
+			int(error.status) == sample.status,
 			"%q: status %v",
 			sample.wire,
 			error.status,
@@ -180,7 +181,7 @@ public_execute_retains_observed_status_after_body_failure :: proc(t: ^testing.T)
 @(test)
 native_dns_failure_classifies_as_dns :: proc(t: ^testing.T) {
 	native_dns := surf.http_error_classify(
-		{kind = .Dial_Failed, network = net.Resolve_Error.Unable_To_Resolve},
+		surf.http_failure(net.Resolve_Error.Unable_To_Resolve),
 		.Connect,
 		.Not_Sent,
 	)
@@ -206,37 +207,33 @@ validated_status_survives_response_allocation_failure :: proc(t: ^testing.T) {
 		runtime.nil_allocator(),
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .Allocation_Failed)
-	testing.expect_value(t, error.status, 503)
+	testing.expect(t, surf.error_cause(error) == mem.Allocator_Error.Out_Of_Memory)
+	testing.expect_value(t, error.status, .Service_Unavailable)
 	testing.expect_value(t, error.write_effect, .Response_Received)
 }
 
 @(test)
 tls_record_failures_preserve_tls_but_transport_causes_remain_specific :: proc(t: ^testing.T) {
 	broken_record := surf.http_error_classify(
-		{kind = .IO_Failed, tls_error = .Bad_Record_Mac},
+		surf.http_failure(async.TLS_Protocol_Error.Bad_Record_Mac),
 		.Read,
 		.Unknown,
 	)
 	testing.expect_value(t, broken_record.phase, .TLS)
 	transport_read := surf.http_error_classify(
-		{
-			kind = .IO_Failed,
-			tls_error = .Transport,
-			transport = net.TCP_Recv_Error.Connection_Closed,
-		},
+		surf.http_failure(net.TCP_Recv_Error.Connection_Closed),
 		.Read,
 		.Unknown,
 	)
 	testing.expect_value(t, transport_read.phase, .Read)
 	timed_out := surf.http_error_classify(
-		{kind = .IO_Failed, tls_error = .Transport, transport = net.TCP_Recv_Error.Timeout},
+		surf.http_failure(net.TCP_Recv_Error.Timeout),
 		.Read,
 		.Unknown,
 	)
 	testing.expect_value(t, timed_out.phase, .Deadline)
 	cancelled := surf.http_error_classify(
-		{kind = .TLS_Failed, tls_error = .Cancelled},
+		surf.http_failure(async.TLS_General_Error.Cancelled),
 		.TLS,
 		.Not_Sent,
 	)
@@ -284,25 +281,42 @@ outcome_fail_allocate :: proc(
 
 @(test)
 partial_response_allocation_failures_release_all_owned_storage :: proc(t: ^testing.T) {
-	peer: Outcome_Peer
 	body := strings.repeat("x", 40000, context.temp_allocator)
 
-	if !outcome_start(
+	// The header strings, the fields and the body; a chunked body also grows.
+	partial_response_fails_at_each_allocation(
 		t,
-		&peer,
-		{
-			wire = fmt.tprintf(
-				"HTTP/1.1 503 Service Unavailable\r\nX-A: 1\r\nContent-Length: %d\r\n\r\n%s",
-				len(body),
-				body,
-			),
-		},
-	) {
+		fmt.tprintf(
+			"HTTP/1.1 503 Service Unavailable\r\nX-A: 1\r\nContent-Length: %d\r\n\r\n%s",
+			len(body),
+			body,
+		),
+		3,
+	)
+	partial_response_fails_at_each_allocation(
+		t,
+		fmt.tprintf(
+			"HTTP/1.1 503 Service Unavailable\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n",
+			len(body),
+			body,
+		),
+		4,
+	)
+}
+
+partial_response_fails_at_each_allocation :: proc(
+	t: ^testing.T,
+	wire: string,
+	allocations: int,
+) {
+	peer: Outcome_Peer
+
+	if !outcome_start(t, &peer, {wire = wire}) {
 		return
 	}
 	defer outcome_stop(&peer)
 
-	for fail_at in 1 ..= 4 {
+	for fail_at in 1 ..= allocations {
 		tracker: mem.Tracking_Allocator
 		mem.tracking_allocator_init(&tracker, context.allocator)
 		defer mem.tracking_allocator_destroy(&tracker)
@@ -316,8 +330,14 @@ partial_response_allocation_failures_release_all_owned_storage :: proc(t: ^testi
 			{allow_http = true, timeout = 2 * time.Second},
 			{procedure = outcome_fail_allocate, data = &allocation},
 		)
-		testing.expectf(t, error.kind == .Allocation_Failed, "fail_at %d: %v", fail_at, error.kind)
-		testing.expect_value(t, error.status, 503)
+		testing.expectf(
+			t,
+			surf.error_cause(error) == mem.Allocator_Error.Out_Of_Memory,
+			"fail_at %d: %v",
+			fail_at,
+			error.cause,
+		)
+		testing.expect_value(t, error.status, .Service_Unavailable)
 		testing.expect_value(t, error.write_effect, .Response_Received)
 		testing.expect(
 			t,
@@ -335,15 +355,13 @@ partial_response_allocation_failures_release_all_owned_storage :: proc(t: ^testi
 @(test)
 setup_timeout_retains_not_sent_before_tcp_connection :: proc(t: ^testing.T) {
 	error := surf.http_error_classify(
-		{kind = .Dial_Failed, network = net.Dial_Error.Timeout},
+		surf.http_failure(net.Dial_Error.Timeout),
 		.Connect,
 		.Not_Sent,
 	)
-	testing.expect_value(t, error.kind, .Dial_Failed)
 	testing.expect_value(t, error.phase, .Deadline)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
-	testing.expect_value(t, error.status, 0)
-	testing.expect_value(t, error.provider_code, 0)
+	testing.expect_value(t, error.status, .None)
 }
 
 // The head and three of ten body octets arrive, then the peer stays silent
@@ -367,7 +385,7 @@ public_execute_body_idle_timeout_ends_a_silent_body :: proc(t: ^testing.T) {
 	defer surf.response_destroy(&response)
 
 	elapsed := time.tick_since(started)
-	testing.expect_value(t, error.kind, .Deadline_Failed)
+	testing.expect(t, error.phase == .Deadline)
 	testing.expectf(t, elapsed < 2 * time.Second, "took %v", elapsed)
 }
 
@@ -393,7 +411,7 @@ public_execute_reaches_localhost_on_ip6_without_dns :: proc(t: ^testing.T) {
 	)
 	defer surf.response_destroy(&response)
 
-	testing.expect_value(t, error.kind, surf.HTTP_Error_Kind.None)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, string(response.body), "ok")
 }

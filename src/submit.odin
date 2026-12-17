@@ -73,7 +73,7 @@ client_take :: proc(c: ^Client, handle: Request_Handle, destination: ^Response) 
 		return {kind = .Pending}
 	}
 
-	if slot.error.kind != .None {
+	if slot.error.cause != nil {
 		return {kind = .Request_Error, http = slot.error}
 	}
 
@@ -167,11 +167,13 @@ client_execute_upload :: proc(
 ) {
 	s, state_error := client_state(c)
 	if state_error.kind != .None {
-		return {}, {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}
+		return {}, http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 	}
 
-	if async.is_current_task(&s.task) {
-		return {}, {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}
+	// A task stays on its worker: one blocked here may be the one the client's
+	// task needs, and then neither the answer nor the deadline would come.
+	if async.is_worker_thread(s.runtime) {
+		return {}, http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 	}
 
 	wait: sync.Sema
@@ -182,7 +184,7 @@ client_execute_upload :: proc(
 	}
 
 	if upload != nil {
-		if failure := upload_validate(request, upload^); failure.kind != .None {
+		if failure := upload_validate(request, upload^); failure.cause != nil {
 			return {}, failure
 		}
 		options.upload, options.upload_length = .Queue, upload.content_length
@@ -224,8 +226,8 @@ client_execute_upload :: proc(
 		s.config.allocator_scope,
 		allocator,
 	)
-	if admission.kind != .None {
-		admission.status, admission.write_effect = int(response.status), .Response_Received
+	if admission.cause != nil {
+		admission.status, admission.write_effect = response.status, .Response_Received
 		response_destroy(&response)
 		return {}, admission
 	}
@@ -239,7 +241,7 @@ client_execute_upload :: proc(
 	result, failure := response_clone(&response, call_allocator)
 	response_destroy(&response)
 
-	if failure.kind == .None {
+	if failure.cause == nil {
 		budget_response(&ctx, &result)
 	}
 
@@ -275,8 +277,8 @@ upload_push_source :: proc(
 			return
 		}
 
-		chunk, copied := body_chunk_copy(buffer[:n], n, s.allocator)
-		if copied.kind != .None {
+		chunk, copied := async.owned_copy_bounded(buffer[:n], n, s.allocator)
+		if copied != nil {
 			upload_finish_owned(c, handle, .Unknown)
 			return
 		}
@@ -284,7 +286,7 @@ upload_push_source :: proc(
 		for {
 			status, pushed := client_upload_submit(c, handle, &chunk)
 			if pushed.kind != .None || status == .Closed || status == .Invalid {
-				body_chunk_release(&chunk)
+				async.owned_destroy(&chunk)
 				return
 			}
 
@@ -334,10 +336,10 @@ execute_upload :: proc(
 	HTTP_Error,
 ) {
 	if config.max_redirects != 0 {
-		return {}, {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}
+		return {}, http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 	}
 
-	if error := upload_validate(request, source); error.kind != .None {
+	if error := upload_validate(request, source); error.cause != nil {
 		return {}, error
 	}
 
@@ -355,18 +357,18 @@ execute_with_upload :: proc(
 	Response,
 	HTTP_Error,
 ) {
-	if validation := config_validate(config); validation.kind != .None {
+	if validation := config_validate(config); validation.cause != nil {
 		return {}, http_error_classify(validation, .Configuration, .Not_Sent)
 	}
 
 	ctx, call_allocator, admission := budget_begin(config.scope, config.allocator_scope, allocator)
-	if admission.kind != .None {
+	if admission.cause != nil {
 		return {}, admission
 	}
 	defer budget_cleanup(&ctx)
 
 	response, error := execute_once(request, config, upload, call_allocator)
-	if error.kind != .None {
+	if error.cause != nil {
 		if error.phase == .Unknown {
 			error = http_error_classify(error, .Configuration, .Not_Sent)
 		}
@@ -413,13 +415,13 @@ execute_once :: proc(
 	})
 
 	if worker == nil {
-		return {}, {kind = .IO_Failed, phase = .Configuration, write_effect = .Not_Sent}
+		return {}, http_failure(.Capacity, .Configuration, .Not_Sent)
 	}
 
 	thread.join(worker)
 	thread.destroy(worker)
 
-	if job.error.kind != .None {
+	if job.error.cause != nil {
 		return {}, job.error
 	}
 
@@ -442,7 +444,7 @@ execute_run :: proc(
 
 	if error := async.init(&r, {workers = 1, task_capacity = 8, io_capacity = 256});
 	   error != nil {
-		return {}, {kind = .IO_Failed, phase = .Configuration, write_effect = .Not_Sent}
+		return {}, http_failure(async.error_from_runtime(error), .Configuration, .Not_Sent)
 	}
 
 	c: Client
@@ -490,11 +492,7 @@ execute_run :: proc(
 			// Only a runtime that stopped early leaves the request unfinished,
 			// and nothing says how much of it reached the server.
 			assert(ran != nil)
-			failure = {
-				kind         = .IO_Failed,
-				phase        = .Configuration,
-				write_effect = .Unknown,
-			}
+			failure = http_failure(async.error_from_runtime(ran), .Configuration)
 		} else if taken.kind != .None {
 			failure = client_error_http(taken)
 		}
@@ -515,20 +513,20 @@ execute_run :: proc(
 }
 
 client_error_http :: proc(error: Client_Error) -> HTTP_Error {
-	if error.http.kind != .None {
+	if error.http.cause != nil {
 		return error.http
 	}
 
 	#partial switch error.kind {
 	case .Allocation_Failed:
-		return {kind = .Allocation_Failed, phase = .Admission, write_effect = .Not_Sent}
+		return http_failure(mem.Allocator_Error.Out_Of_Memory, .Admission, .Not_Sent)
 	case .Closed:
-		return {kind = .IO_Failed, phase = .Cancellation, write_effect = .Not_Sent}
+		return http_failure(.Handle_Closed, .Cancellation, .Not_Sent)
 	case .Capacity:
-		return {kind = .IO_Failed, phase = .Admission, write_effect = .Not_Sent}
+		return http_failure(.Capacity, .Admission, .Not_Sent)
 	}
 
-	return {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}
+	return http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 }
 
 submit :: proc(
@@ -545,7 +543,7 @@ submit :: proc(
 		return {}, state_error
 	}
 
-	if failure := request_validate(s.config, request, options); failure.kind != .None {
+	if failure := request_validate(s.config, request, options); failure.cause != nil {
 		return {}, {kind = .Request_Error, http = failure}
 	}
 
@@ -602,7 +600,7 @@ submit :: proc(
 // Checks what can be checked before anything is queued.
 request_validate :: proc(config: Config, request: Request, options: Submit_Options) -> HTTP_Error {
 	refuse :: proc(kind: async.HTTP_Error) -> HTTP_Error {
-		return {kind = http_error_kind(kind), phase = .Configuration, write_effect = .Not_Sent}
+		return http_failure(kind, .Configuration, .Not_Sent)
 	}
 
 	u, parse := async.http_url_parse(request.url)

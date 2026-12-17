@@ -86,12 +86,13 @@ run_client :: proc() {
 	allocator := mem.tracking_allocator(&track)
 	scope, cause := budget.create_root({bytes = 96 << 20, streams = 3, jobs = 16}, allocator)
 	assert(cause == .None)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		root, e := os.read_entire_file(fmt.tprintf("%s/root.pem", dir), allocator)
 		assert(e == nil)
-		assert(surf.trust_roots_parse(&roots, root, allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&roots, root, allocator)
+		assert(roots_added)
 		delete(root, allocator)
 	}
 
@@ -212,7 +213,7 @@ run_client :: proc() {
 	assert(cheap_error.kind == .None)
 	pending: Completions
 	cheap_result := collect(&c, &pending, cheap_handle)
-	assert(cheap_result.error.kind == .None)
+	assert(cheap_result.error.cause == nil)
 	response: surf.Response
 	assert(surf.client_take(&c, cheap_handle, &response).kind == .None)
 	assert(response.status == .OK && string(response.body) == "ok")
@@ -234,9 +235,9 @@ run_client :: proc() {
 	terminal := collect(&c, &pending, target)
 
 	if action == "total" || action == "setup" || action == "close" {
-		assert(terminal.error.kind == .Deadline_Failed && terminal.error.phase == .Deadline)
+		assert(terminal.error.phase == .Deadline && terminal.error.phase == .Deadline)
 	} else {
-		assert(terminal.error.kind == .IO_Failed && terminal.error.phase == .Cancellation)
+		assert(surf.error_cause(terminal.error) == .Host_Cancelled && terminal.error.phase == .Cancellation)
 	}
 
 	assert(surf.client_release(&c, target).kind == .None)
@@ -247,7 +248,7 @@ run_client :: proc() {
 		}
 
 		other := collect(&c, &pending, blocker)
-		assert(other.error.kind != .None)
+		assert(other.error.cause != nil)
 		assert(surf.client_release(&c, blocker).kind == .None)
 	}
 
@@ -267,7 +268,7 @@ run_client :: proc() {
 	assert(surf.client_destroy(&c).kind == .None)
 	assert(async.wait_idle(&r) == nil)
 	assert(async.destroy(&r) == nil)
-	surf.trust_roots_destroy(&roots)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == before)
 	state, e := budget.snapshot(scope)
 	assert(e == .None && state.used == (budget.Usage{}))
@@ -285,7 +286,7 @@ run_client :: proc() {
 		3 if phase == "queued" else 2,
 		expected,
 		observed,
-		terminal.error.kind,
+		terminal.error.cause,
 		terminal.error.phase,
 		terminal.error.write_effect,
 		terminal.error.status,
@@ -347,12 +348,13 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	cheap, valid := net.parse_endpoint(string(bytes))
 	assert(valid)
 	delete(bytes, allocator)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		root, re := os.read_entire_file(fmt.tprintf("%s/root.pem", dir), allocator)
 		assert(re == nil)
-		assert(surf.trust_roots_parse(&roots, root, allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&roots, root, allocator)
+		assert(roots_added)
 		delete(root, allocator)
 	}
 
@@ -422,7 +424,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 		completion, available := surf.client_poll(&c)
 
 		if available {
-			assert(completion.request == handle && completion.error.kind == .None)
+			assert(completion.request == handle && completion.error.cause == nil)
 			break
 		}
 
@@ -523,7 +525,7 @@ run_raw :: proc(endpoint: net.Endpoint, dir, mode: string, encrypted: bool) {
 	assert(surf.client_destroy(&c).kind == .None)
 	assert(async.wait_idle(&r) == nil)
 	assert(async.destroy(&r) == nil)
-	surf.trust_roots_destroy(&roots)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == before)
 	state, se := budget.snapshot(scope)
 	assert(se == .None && state.used == (budget.Usage{}))

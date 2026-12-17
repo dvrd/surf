@@ -10,8 +10,8 @@ response_head_copy_owns_the_fields :: proc(t: ^testing.T) {
 		{name = "X-Trace", value = "abc"},
 	}
 	response: Response
-	error := response_head_copy(&response, 201, headers, context.allocator)
-	testing.expect_value(t, error.kind, .None)
+	error := response_head_copy(&response, .Created, headers, context.allocator)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, response.status, .Created)
 	testing.expect_value(t, len(response.headers), 2)
 	testing.expect_value(t, response.headers[0].value, "text/plain")
@@ -21,8 +21,8 @@ response_head_copy_owns_the_fields :: proc(t: ^testing.T) {
 	trailers := []async.HTTP_Header {
 		{name = "X-Done", value = "yes"},
 	}
-	testing.expect_value(t, response_trailers_copy(&response, {}).kind, .None)
-	testing.expect_value(t, response_trailers_copy(&response, trailers).kind, .None)
+	testing.expect(t, response_trailers_copy(&response, {}).cause == nil)
+	testing.expect(t, response_trailers_copy(&response, trailers).cause == nil)
 	testing.expect_value(t, response.trailers[0].name, "X-Done")
 
 	response_destroy(&response)
@@ -39,7 +39,7 @@ response_clone_copies_status_headers_trailers_and_body :: proc(t: ^testing.T) {
 		body = {1, 2, 3, 4},
 	}
 	cloned, error := response_clone(&source, context.allocator)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, cloned.status, .OK)
 	testing.expect_value(t, cloned.headers[0].value, "text/plain")
 	testing.expect_value(t, cloned.trailers[0].value, "yes")

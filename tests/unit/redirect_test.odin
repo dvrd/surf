@@ -125,26 +125,26 @@ redirect_next_resolves_a_location_or_refuses_it :: proc(t: ^testing.T) {
 
 	for sample in ([]struct {
 			location, want: string,
-			kind:           HTTP_Error_Kind,
+			cause:          Error,
 		} {
-			{"/final#section", "https://example.com/final", .None},
-			{"https://example.com/a/b?y=2#frag", "https://example.com/a/b?y=2", .None},
-			{"?y=2#frag", "https://example.com/a/b?y=2", .None},
-			{"//cdn.example/z#top", "https://cdn.example/z", .None},
-			{"https://example.com/a%23b", "https://example.com/a%23b", .None},
-			{"#section", "", .Invalid_Redirect},
-			{"wss://example.com/chat", "", .Invalid_Redirect},
-			{"ws://example.com/chat", "", .Invalid_Redirect},
-			{"WSS://example.com/chat", "", .Invalid_Redirect},
-			{"ftp://example.com/file", "", .Invalid_Redirect},
-			{"http://example.com/final", "", .Insecure_URL},
-			{"", "", .Invalid_Redirect},
+			{"/final#section", "https://example.com/final", nil},
+			{"https://example.com/a/b?y=2#frag", "https://example.com/a/b?y=2", nil},
+			{"?y=2#frag", "https://example.com/a/b?y=2", nil},
+			{"//cdn.example/z#top", "https://cdn.example/z", nil},
+			{"https://example.com/a%23b", "https://example.com/a%23b", nil},
+			{"#section", "", Request_Error.Invalid_Redirect},
+			{"wss://example.com/chat", "", Request_Error.Invalid_Redirect},
+			{"ws://example.com/chat", "", Request_Error.Invalid_Redirect},
+			{"WSS://example.com/chat", "", Request_Error.Invalid_Redirect},
+			{"ftp://example.com/file", "", Request_Error.Invalid_Redirect},
+			{"http://example.com/final", "", async.Error(async.HTTP_Error.Insecure_URL)},
+			{"", "", Request_Error.Invalid_Redirect},
 		}) {
 		headers := []async.HTTP_Header {
 			{name = "Location", value = sample.location},
 		}
-		url, error := redirect_next(302, headers, request, base, config, 0, context.allocator)
-		testing.expect_value(t, error.kind, sample.kind)
+		url, error := redirect_next(.Found, headers, request, base, config, 0, context.allocator)
+		testing.expect(t, error.cause == sample.cause)
 		testing.expect_value(t, url, sample.want)
 
 		if url != "" {
@@ -159,16 +159,16 @@ redirect_next_resolves_a_location_or_refuses_it :: proc(t: ^testing.T) {
 	ws := []async.HTTP_Header {
 		{name = "Location", value = "ws://example.com/chat"},
 	}
-	url, error := redirect_next(302, ws, open, plain, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .Invalid_Redirect)
+	url, error := redirect_next(.Found, ws, open, plain, config, 0, context.allocator)
+	testing.expect(t, error.cause == Request_Error.Invalid_Redirect)
 	testing.expect_value(t, url, "")
 
 	both := []async.HTTP_Header {
 		{name = "Location", value = "/final"},
 		{name = "Location", value = "/other"},
 	}
-	url, error = redirect_next(302, both, request, base, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .Invalid_Redirect)
+	url, error = redirect_next(.Found, both, request, base, config, 0, context.allocator)
+	testing.expect(t, error.cause == Request_Error.Invalid_Redirect)
 	testing.expect_value(t, url, "")
 
 	post := request
@@ -176,26 +176,26 @@ redirect_next_resolves_a_location_or_refuses_it :: proc(t: ^testing.T) {
 	kept := []async.HTTP_Header {
 		{name = "Location", value = "/final"},
 	}
-	url, error = redirect_next(302, kept, post, base, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .Unsafe_Redirect)
+	url, error = redirect_next(.Found, kept, post, base, config, 0, context.allocator)
+	testing.expect(t, error.cause == Request_Error.Unsafe_Redirect)
 	testing.expect_value(t, url, "")
 
-	url, error = redirect_next(303, kept, post, base, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .Unsafe_Redirect)
+	url, error = redirect_next(.See_Other, kept, post, base, config, 0, context.allocator)
+	testing.expect(t, error.cause == Request_Error.Unsafe_Redirect)
 	testing.expect_value(t, url, "")
 
-	url, error = redirect_next(307, kept, post, base, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .None)
+	url, error = redirect_next(.Temporary_Redirect, kept, post, base, config, 0, context.allocator)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, url, "https://example.com/final")
 	delete(url, context.allocator)
 
-	url, error = redirect_next(308, kept, post, base, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .None)
+	url, error = redirect_next(.Permanent_Redirect, kept, post, base, config, 0, context.allocator)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, url, "https://example.com/final")
 	delete(url, context.allocator)
 
-	url, error = redirect_next(302, kept, request, base, config, config.max_redirects, context.allocator)
-	testing.expect_value(t, error.kind, .Redirect_Limit)
+	url, error = redirect_next(.Found, kept, request, base, config, config.max_redirects, context.allocator)
+	testing.expect(t, error.cause == Request_Error.Redirect_Limit)
 	testing.expect_value(t, url, "")
 }
 
@@ -264,7 +264,7 @@ redirect_path_normalize_removes_dot_segments_and_keeps_the_query :: proc(t: ^tes
 	base, parse := async.http_url_parse("https://example.com/old/page")
 	testing.expect(t, parse == nil)
 	url, error := redirect_url(base, "../next/./here?q=1", context.allocator)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, url, "https://example.com/next/here?q=1")
 	delete(url, context.allocator)
 }
@@ -290,8 +290,8 @@ redirect_next_checks_an_address_literal_before_the_hop :: proc(t: ^testing.T) {
 	literal := []async.HTTP_Header {
 		{name = "Location", value = "http://127.0.0.1/a"},
 	}
-	url, error := redirect_next(302, literal, request, base, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .Address_Rejected)
+	url, error := redirect_next(.Found, literal, request, base, config, 0, context.allocator)
+	testing.expect(t, error_cause(error) == .Policy_Refused)
 	testing.expect_value(t, error.phase, .Connect)
 	testing.expect_value(t, url, "")
 
@@ -302,8 +302,8 @@ redirect_next_checks_an_address_literal_before_the_hop :: proc(t: ^testing.T) {
 		method = .GET,
 		url    = "https://example.com/a",
 	}
-	url, error = redirect_next(302, named, secure_request, secure, config, 0, context.allocator)
-	testing.expect_value(t, error.kind, .None)
+	url, error = redirect_next(.Found, named, secure_request, secure, config, 0, context.allocator)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, url, "https://cdn.example/z")
 	delete(url, context.allocator)
 }
@@ -390,15 +390,15 @@ fuzz_redirect_url_resolves_to_a_normalized_url_or_refuses :: proc(t: ^testing.T)
 		location := fuzz_input(buffer[:], FUZZ_LOCATION_PIECES)
 		url, error := redirect_url(base, location, context.allocator)
 
-		if error.kind != .None {
+		if error.cause != nil {
 			testing.expectf(
 				t,
-				error.kind == .Invalid_Redirect && url == "",
+				error.cause == Request_Error.Invalid_Redirect && url == "",
 				"seed %v: %q + %q failed with %v",
 				t.seed,
 				base_text,
 				location,
-				error.kind,
+				error.cause,
 			)
 		} else {
 			parsed, pe := async.http_url_parse(url)

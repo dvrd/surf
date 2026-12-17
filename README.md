@@ -42,7 +42,7 @@ response, error := surf.execute(
 )
 defer surf.response_destroy(&response)
 
-if error.kind != .None {
+if error.cause != nil {
 	// error.phase and error.write_effect say where it failed and whether the
 	// request may have reached the server.
 	return
@@ -51,7 +51,7 @@ if error.kind != .None {
 value, found := surf.response_header(&response, "Content-Type")
 ```
 
-A plain `CONNECT` and `.Other` are refused with `Invalid_Method`: surf opens
+A plain `CONNECT` and `.Other` are refused with `async.HTTP_Error.Invalid_Method`: surf opens
 no tunnel, and `.Other` carries no token to send. `TRACE` is sent, with no
 body.
 
@@ -78,14 +78,21 @@ deadline applies to the rest of the exchange.
   redirect is only for GET, and only when every header is Accept,
   Content-Type, Origin or User-Agent. HTTPS to HTTP is refused.
 - `allow_http` permits `http://` and `ws://`.
-- `tls`: trust roots, client credentials and a session cache. Nil trust roots
-  mean platform anchors for HTTPS and WebSocket.
+- `tls`: an `async.Cert_Pool` of roots, the client's `async.Certificate`s and an
+  `async.Session_Cache`, all borrowed. Nil roots mean platform anchors for
+  HTTPS and WebSocket.
 - `address_policy` sees the host and the exact addresses before any socket
   opens. `address_policy_public_only` is the async public-address predicate.
   One refused address refuses the set, and so does an empty set.
-- `http3` is off unless set. Cleartext is refused. A GET or HEAD with no body
-  falls back to TCP once when nothing was sent. A request with a body is not
-  tried again on TCP.
+- `http3` is off unless set. Cleartext is refused. A request goes to TCP
+  once when none of it was sent or the server said it did not process it, and
+  no part of a body was handed over. A request whose body has started is not
+  tried again.
+- `http3_pool` shares HTTP/3 connections between Clients: an `async.H3_Pool`
+  readied by `http3_pool_init`. Close it with `async.h3_pool_destroy` after
+  the last Client. While a runtime that used it still runs, that returns
+  `.Task_Busy` with nothing closed: try again until it returns nil, and only
+  then free the pool. A Client without one closes its own pool as it ends.
 - `alt_svc` records an h3 alternative with an empty host after an
   authenticated TLS response. An authority needs a colon: `h3=":443"` stores
   and `h3="443"` does not. A non-empty host is ignored. `clear` removes the
@@ -93,11 +100,12 @@ deadline applies to the rest of the exchange.
   when the origin is created. A decode set is a different origin.
 
 ```odin
-roots: surf.Trust_Roots
-if surf.trust_roots_load_file(&roots, "ca.pem") != .None {
+roots: async.Cert_Pool
+defer async.cert_pool_destroy(&roots)
+
+if added, _ := async.cert_pool_load_file(&roots, "ca.pem"); !added {
 	return
 }
-defer surf.trust_roots_destroy(&roots)
 
 config := surf.Config {
 	tls            = {roots = &roots},
@@ -110,8 +118,10 @@ config := surf.Config {
 
 Every failure is an `HTTP_Error`:
 
-- `kind`: what failed (`Dial_Failed`, `TLS_Failed`, `Deadline_Failed`,
-  `Body_Oversized`, ...).
+- `cause`: what failed, nil when nothing did. It is a `surf.Error`: what async
+  reported (`async.Error`), one of surf's own reasons (`surf.Request_Error`:
+  the redirect rules and an undecodable coding), or the upload source's
+  `io.Error`.
 - `phase`: where it failed (`DNS`, `Connect`, `TLS`, `Write`, `Read`,
   `Protocol`, ...).
 - `write_effect`: whether the request reached the server. `Unknown` is the zero
@@ -119,12 +129,24 @@ Every failure is an `HTTP_Error`:
   `Not_Sent` means nothing reached the server; `Response_Received` means it
   answered.
 - `status`: the last status seen, also when its body then failed.
-- `provider_code` stays 0 on native failures.
 - `peer_code`: the code the server reset the request with over HTTP/2 or
   HTTP/3. It is also 0 when the server did not reset it, so 0 alone does not
   tell `NO_ERROR` from no reset.
-- `tls_error`, `network`, `transport`, `allocation`, `decoding`, `budget`: the
-  cause, when there is one.
+
+`error_cause` gives async's part, so a specific failure is one comparison:
+
+```odin
+if surf.error_cause(error) == async.HTTP_Error.Body_Oversized {
+	// ...
+}
+
+if error.cause == .Redirect_Limit {
+	// ...
+}
+```
+
+A refusal by the address policy is `.Policy_Refused`, a deadline is phase
+`.Deadline`, a cancellation is `.Host_Cancelled`.
 
 ## A Client
 
@@ -162,6 +184,10 @@ There are three ways to run a client:
   `client_close`, wait for `client_quiescent`, and `client_destroy`.
 - `execute` uses a client for one request, then tears it down.
 
+`client_execute` and `client_execute_upload` block the calling thread. On a
+worker of the client's own runtime they are refused: the worker they would
+block may be the one the client needs. Submit the request there instead.
+
 `Client_Config.notify` wakes whenever a completion, a stream event or a
 WebSocket operation is ready. It is the one wait for everything the client
 does.
@@ -172,7 +198,7 @@ does.
 `client_stream_take_head` and the body chunk by chunk with
 `client_stream_next`, without buffering it. With `Stream_Options.upload_length`
 the request body is pushed the same way: `client_upload_submit` takes
-`Body_Chunk`s, then `client_upload_finish`. `Backpressure` means retry after
+`async.Owned_Chunk`s, then `client_upload_finish`. `Backpressure` means retry after
 the next notify. `Stream_Options.decoding` is a set of `.Gzip` and `.Brotli`.
 Each one is advertised in Accept-Encoding and decoded before
 `client_stream_next` hands the body out. Accept-Encoding is reserved, and a
@@ -180,10 +206,10 @@ request that sets it is refused with `.Reserved_Header`. An empty set
 advertises no coding and hands the body out as sent.
 
 ```odin
-chunk, copied := surf.body_chunk_copy(data, len(data))
+chunk, copied := async.owned_copy_bounded(data, len(data))
 status, error := surf.client_upload_submit(&client, handle, &chunk)
 // The client owns an accepted chunk. Anything else leaves it yours:
-// surf.body_chunk_release(&chunk)
+// async.owned_destroy(&chunk)
 ```
 
 ## WebSockets
@@ -196,7 +222,7 @@ start the next operation.
 ```odin
 on_open :: proc(op: ^surf.WebSocket_Op) {
 	if op.error.kind != .None {
-		return // op.error.status, .upgrade, .tls_error say why
+		return // op.error.cause and op.error.status say why
 	}
 	// start a client_websocket_read
 }
@@ -211,7 +237,7 @@ socket, error := surf.client_websocket_open(
 ```
 
 - `client_websocket_read` completes with one whole message copied into the
-  buffer.
+  buffer. A message is at most `max_message_size`, 256 KiB unless set.
 - `client_websocket_write` completes once the message is queued.
 - `client_websocket_close` sends any queued messages, then the Close
   handshake.

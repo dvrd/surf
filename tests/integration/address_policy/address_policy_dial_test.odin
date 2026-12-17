@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:net"
 import "core:sync"
 import "core:testing"
+import "shared:async"
 import "core:thread"
 import "core:time"
 import "shared:surf"
@@ -433,7 +434,7 @@ address_policy_public_only_refuses_non_global_ranges :: proc(t: ^testing.T) {
 		},
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .Address_Rejected)
+	testing.expect(t, surf.error_cause(error) == .Policy_Refused)
 	testing.expect_value(t, error.phase, .Connect)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 }
@@ -469,7 +470,7 @@ header_reserved_exports_the_request_fields_rejected_on_submit :: proc(t: ^testin
 		{allow_http = true, timeout = time.Second},
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .Reserved_Header)
+	testing.expect(t, surf.error_cause(error) == async.HTTP_Error.Reserved_Header)
 	testing.expect_value(t, error.phase, .Configuration)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 }
@@ -524,7 +525,7 @@ http3_dials_the_endpoint_the_policy_checked :: proc(t: ^testing.T) {
 	defer surf.response_destroy(&response)
 	n, _, recv_error := net.recv_udp(capture, drain[:])
 	a_queries, aaaa_queries := dial_dns_counts(&dns)
-	testing.expect(t, error.kind != .Address_Rejected)
+	testing.expect(t, surf.error_cause(error) != .Policy_Refused)
 	testing.expect(t, recv_error == nil && n > 0)
 	testing.expect_value(t, witness.calls, 1)
 	testing.expect_value(t, witness.count, 1)
@@ -587,7 +588,7 @@ http3_refuses_the_resolved_endpoint_before_a_datagram :: proc(t: ^testing.T) {
 	buffer: [1500]u8
 	n, _, recv_error := net.recv_udp(capture, buffer[:])
 	a_queries, _ := dial_dns_counts(&dns)
-	testing.expect_value(t, error.kind, .Address_Rejected)
+	testing.expect(t, surf.error_cause(error) == .Policy_Refused)
 	testing.expect_value(t, error.phase, .Connect)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 	testing.expect(t, recv_error != nil || n == 0)
@@ -621,14 +622,12 @@ tcp_dials_the_endpoint_the_policy_checked :: proc(t: ^testing.T) {
 	}
 
 	defer dial_tcp_stop(&peer, tcp_worker)
-	roots: surf.Trust_Roots
-	defer surf.trust_roots_destroy(&roots)
+	roots: async.Cert_Pool
+	defer async.cert_pool_destroy(&roots)
 
-	if !testing.expect_value(
-		t,
-		surf.trust_roots_load_file(&roots, "tests/support/credentials/root.pem"),
-		surf.Trust_Roots_Error.None,
-	) {
+	roots_added, _ := async.cert_pool_load_file(&roots, "tests/support/credentials/root.pem")
+
+	if !testing.expect(t, roots_added) {
 		return
 	}
 
@@ -649,7 +648,7 @@ tcp_dials_the_endpoint_the_policy_checked :: proc(t: ^testing.T) {
 	)
 	defer surf.response_destroy(&response)
 	a_queries, _ := dial_dns_counts(&dns)
-	testing.expectf(t, error.kind != .None && error.kind != .Address_Rejected, "%v", error)
+	testing.expectf(t, error.cause != nil && surf.error_cause(error) != .Policy_Refused, "%v", error)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 	testing.expect_value(t, witness.calls, 1)
 	testing.expect_value(t, witness.count, 1)
@@ -703,7 +702,7 @@ tcp_does_not_connect_when_the_hostname_is_refused :: proc(t: ^testing.T) {
 	)
 	defer surf.response_destroy(&response)
 	a_queries, _ := dial_dns_counts(&dns)
-	testing.expect_value(t, error.kind, .Address_Rejected)
+	testing.expect(t, surf.error_cause(error) == .Policy_Refused)
 	testing.expect_value(t, error.phase, .Connect)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 	testing.expect_value(t, witness.calls, 1)

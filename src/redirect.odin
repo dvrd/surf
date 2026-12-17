@@ -7,7 +7,7 @@ import "shared:async"
 
 // The URL the response at status redirects current to, allocated with allocator.
 redirect_next :: proc(
-	status: int,
+	status: async.HTTP_Status,
 	headers: []async.HTTP_Header,
 	current: async.HTTP_Request,
 	u: async.HTTP_URL,
@@ -19,11 +19,11 @@ redirect_next :: proc(
 	HTTP_Error,
 ) {
 	if redirects >= config.max_redirects {
-		return "", {kind = .Redirect_Limit}
+		return "", {cause = Request_Error.Redirect_Limit}
 	}
 
-	if current.method != .GET && status != 307 && status != 308 {
-		return "", {kind = .Unsafe_Redirect}
+	if current.method != .GET && status != .Temporary_Redirect && status != .Permanent_Redirect {
+		return "", {cause = Request_Error.Unsafe_Redirect}
 	}
 
 	location: string
@@ -38,28 +38,28 @@ redirect_next :: proc(
 	}
 
 	if locations != 1 {
-		return "", {kind = .Invalid_Redirect}
+		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
 	new_url, resolve_err := redirect_url(u, location, allocator)
-	if resolve_err.kind != .None {
+	if resolve_err.cause != nil {
 		return "", resolve_err
 	}
 
 	new_parsed, parse_err := async.http_url_parse(new_url)
 	if parse_err != nil || async.http_url_is_websocket(new_parsed) {
 		delete(new_url, allocator)
-		return "", {kind = .Invalid_Redirect}
+		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
 	if u.secure && !new_parsed.secure || !new_parsed.secure && !config.allow_http {
 		delete(new_url, allocator)
-		return "", {kind = .Insecure_URL}
+		return "", http_failure(async.HTTP_Error.Insecure_URL)
 	}
 
 	if !redirect_origin_safe(current, u, new_parsed) {
 		delete(new_url, allocator)
-		return "", {kind = .Unsafe_Redirect}
+		return "", {cause = Request_Error.Unsafe_Redirect}
 	}
 
 	// A name is checked after the next hop resolves. An IP literal is already
@@ -71,7 +71,7 @@ redirect_next :: proc(
 				port    = new_parsed.port,
 			}
 			if rejected := address_policy_check(config, new_parsed.host, []net.Endpoint{endpoint});
-			   rejected.kind != .None {
+			   rejected.cause != nil {
 				delete(new_url, allocator)
 				return "", rejected
 			}
@@ -124,7 +124,7 @@ redirect_url :: proc(
 	HTTP_Error,
 ) {
 	if len(location) == 0 || len(location) > async.HTTP_MAX_HEADER_SIZE {
-		return "", {kind = .Invalid_Redirect}
+		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
 	// A fragment is not sent on the next request (RFC 9110). The URL parser
@@ -135,7 +135,7 @@ redirect_url :: proc(
 	}
 
 	if len(reference) == 0 {
-		return "", {kind = .Invalid_Redirect}
+		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
 	parts: [5]string
@@ -147,13 +147,13 @@ redirect_url :: proc(
 	}
 
 	if size > async.HTTP_MAX_HEADER_SIZE {
-		return "", {kind = .Invalid_Redirect}
+		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
 	storage, ae := make([]u8, size, allocator)
 
 	if ae != nil {
-		return "", {kind = .Allocation_Failed, allocation = ae}
+		return "", http_failure(ae)
 	}
 
 	at := 0
@@ -164,7 +164,7 @@ redirect_url :: proc(
 
 	if pe != nil {
 		delete(storage, allocator)
-		return "", {kind = .Invalid_Redirect}
+		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
 	if parsed.target == "" || parsed.target[0] == '?' {
@@ -184,7 +184,7 @@ redirect_url :: proc(
 
 	if ae2 != nil {
 		delete(storage, allocator)
-		return "", {kind = .Allocation_Failed, allocation = ae2}
+		return "", http_failure(ae2)
 	}
 
 	copy(result, storage[:prefix_size + n])

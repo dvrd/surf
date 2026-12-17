@@ -181,7 +181,6 @@ Native_Record :: struct {
 	phase:      string,
 	effect:     string,
 	status:     int,
-	transport:  string,
 }
 
 Native :: struct {
@@ -255,7 +254,7 @@ concurrency_check :: proc(native_doc, oracle_doc: string, encrypted: bool, mode:
 		}
 		native_seen[rec.id] = true
 		if mode == "shutdown" {
-			if rec.kind != "IO_Failed" || rec.phase != "Cancellation" {
+			if rec.kind != "Host_Cancelled" || rec.phase != "Cancellation" {
 				fail("cancellation")
 			}
 		}
@@ -291,7 +290,7 @@ concurrency_check :: proc(native_doc, oracle_doc: string, encrypted: bool, mode:
 		}
 		for rec in native.records {
 			row := oracle.requests[wire_at[rec.id]]
-			if rec.kind != "None" || rec.connection != row.connection {
+			if rec.kind != "nil" || rec.connection != row.connection {
 				fail("response identity")
 			}
 		}
@@ -312,7 +311,6 @@ release_native :: proc(native: ^Native) {
 		delete(rec.kind)
 		delete(rec.phase)
 		delete(rec.effect)
-		delete(rec.transport)
 	}
 	delete(native.records)
 }

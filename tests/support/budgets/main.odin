@@ -16,28 +16,29 @@ Record :: struct {
 	calls, descriptors_before, descriptors_after: int,
 	limit, peak:                                  u64,
 }
-roots: surf.Trust_Roots
+roots: async.Cert_Pool
 main :: proc() {
 	assert(len(os.args) == 4 || len(os.args) == 5)
 
 	if len(os.args) == 5 {
-		assert(surf.trust_roots_load_file(&roots, os.args[4]) == .None)
+		roots_added, _ := async.cert_pool_load_file(&roots, os.args[4])
+		assert(roots_added)
 	}
 
-	defer surf.trust_roots_destroy(&roots)
+	defer async.cert_pool_destroy(&roots)
 	mode, url, scenario := os.args[1], os.args[2], os.args[3]
 	warm, error := perform(mode, url, {}, rt.heap_allocator(), scenario)
 
 	if scenario == "oversize" {
-		assert(error.kind == .Body_Oversized)
+		assert(surf.error_cause(error) == async.HTTP_Error.Body_Oversized)
 	} else if scenario == "empty" {
-		assert(error.kind == .None && len(warm.body) == 0)
+		assert(error.cause == nil && len(warm.body) == 0)
 	} else {
-		if error.kind != .None {
+		if error.cause != nil {
 			fmt.eprintln(error)
 		}
 
-		assert(error.kind == .None && len(warm.body) == 1024)
+		assert(error.cause == nil && len(warm.body) == 1024)
 	}
 
 	surf.response_destroy(&warm)
@@ -156,7 +157,7 @@ calibrate :: proc(
 	ctx := context_create(16 * 1024 * 1024, allocator)
 	response, error := perform(mode, url, ctx.a, allocator)
 	record.calls += 1
-	assert(error.kind == .None && len(response.body) == 1024)
+	assert(error.cause == nil && len(response.body) == 1024)
 	// A Binding charges its scope in blocks and holds what it charged ahead as
 	// spare: what the response retains is the root's use less that spare.
 	retained = usage(ctx.root).used.bytes - binding_spare(response.allocator)
@@ -174,32 +175,32 @@ retained :: proc(mode, url: string, allocator: mem.Allocator, record: ^Record) {
 	ctx := context_create(peak + held / 2, allocator)
 	first, accepted := perform(mode, url, ctx.a, allocator)
 	record.calls += 1
-	assert(accepted.kind == .None && len(first.body) == 1024)
+	assert(accepted.cause == nil && len(first.body) == 1024)
 	before := usage(ctx.root).used.bytes
 	failed, rejected := perform(mode, url, ctx.b, allocator)
 	record.calls += 1
-	assert(rejected.kind == .Allocation_Failed && rejected.write_effect == .Response_Received)
+	assert(surf.error_cause(rejected) != nil && rejected.write_effect == .Response_Received)
 	surf.response_destroy(&failed)
 	assert(usage(ctx.root).used.bytes == before && usage(ctx.b).used.bytes == 0)
 	assert(usage(ctx.root).used.streams == 0 && usage(ctx.root).rejected > 0)
 	chunk, transferred := surf.response_take_body(&first)
-	assert(transferred.kind == .None)
+	assert(transferred == nil)
 	info, known := async.budget_allocation_info(
-		chunk._owned.allocator,
-		raw_data(chunk._owned.storage),
+		chunk.allocator,
+		raw_data(chunk.storage),
 	)
 	assert(known)
 	async.budget_release_scope(&ctx.a)
 	surf.response_destroy(&first)
-	assert(usage(ctx.root).used.bytes == info.backing_bytes + binding_spare(chunk._owned.allocator))
+	assert(usage(ctx.root).used.bytes == info.backing_bytes + binding_spare(chunk.allocator))
 	for byte in chunk.data {
 		assert(byte == 'B')
 	}
-	surf.body_chunk_release(&chunk)
+	async.owned_destroy(&chunk)
 	assert(usage(ctx.root).used.bytes == 0)
 	recovered, retry := perform(mode, url, ctx.b, allocator)
 	record.calls += 1
-	assert(retry.kind == .None && len(recovered.body) == 1024)
+	assert(retry.cause == nil && len(recovered.body) == 1024)
 	surf.response_destroy(&recovered)
 	assert(usage(ctx.root).used.bytes == 0 && usage(ctx.root).used.streams == 0)
 	record.limit, record.peak = usage(ctx.root).limits.bytes, usage(ctx.root).peak.bytes
@@ -210,7 +211,7 @@ oversize :: proc(mode, url: string, allocator: mem.Allocator, record: ^Record) {
 	ctx := context_create(256 * 1024, allocator)
 	response, error := perform(mode, url, ctx.a, allocator, "oversize")
 	record.calls += 1
-	assert(error.kind == .Body_Oversized && error.write_effect == .Response_Received)
+	assert(surf.error_cause(error) == async.HTTP_Error.Body_Oversized && error.write_effect == .Response_Received)
 	surf.response_destroy(&response)
 	assert(usage(ctx.root).used.bytes == 0 && usage(ctx.root).used.streams == 0)
 	record.limit, record.peak = usage(ctx.root).limits.bytes, usage(ctx.root).peak.bytes
@@ -257,8 +258,8 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 			record.calls += 1
 		}
 
-		if error.kind != .None {
-			assert(error.kind == .Allocation_Failed)
+		if error.cause != nil {
+			assert(surf.error_cause(error) == mem.Allocator_Error.Out_Of_Memory)
 			denied = true
 			break
 		}
@@ -335,7 +336,7 @@ managed_retry :: proc(
 	)
 	bytes := response.body
 	surf.response_destroy(&response)
-	assert(error.kind == .None && len(bytes) == 1024)
+	assert(error.cause == nil && len(bytes) == 1024)
 	record.calls += 1
 }
 
@@ -343,17 +344,17 @@ empty :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	ctx := context_create(256 * 1024, allocator)
 	response, error := perform("native", url, ctx.a, allocator, "empty")
 	record.calls += 1
-	assert(error.kind == .None && len(response.body) == 0 && cap(response.body_storage) == 0)
+	assert(error.cause == nil && len(response.body) == 0 && cap(response.body_storage) == 0)
 	// No allocation reference remains in this zero-capacity moved owner; the
 	// headers are charged until the response is destroyed.
 	chunk, taken := surf.response_take_body(&response)
-	assert(taken.kind == .None)
+	assert(taken == nil)
 	surf.response_destroy(&response)
 	assert(usage(ctx.root).used.bytes == 0 && usage(ctx.root).used.streams == 0)
 	record.limit, record.peak = usage(ctx.root).limits.bytes, usage(ctx.root).peak.bytes
 	context_destroy(&ctx)
-	surf.body_chunk_release(&chunk)
-	surf.body_chunk_release(&chunk)
+	async.owned_destroy(&chunk)
+	async.owned_destroy(&chunk)
 }
 
 // TLS state belongs to the connection, not to the request scope. A denied
@@ -370,10 +371,10 @@ tls_budget :: proc(url: string, denied: bool, allocator: mem.Allocator, record: 
 	record.calls += 1
 
 	if denied {
-		assert(error.kind == .Allocation_Failed && error.write_effect == .Response_Received)
+		assert(surf.error_cause(error) == mem.Allocator_Error.Out_Of_Memory && error.write_effect == .Response_Received)
 		assert(usage(ctx.root).rejected > 0)
 	} else {
-		assert(error.kind == .None && len(response.body) == 1024)
+		assert(error.cause == nil && len(response.body) == 1024)
 		assert(usage(ctx.root).peak.bytes >= 1024)
 	}
 

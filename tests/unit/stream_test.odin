@@ -1,6 +1,7 @@
 package surf
 
 import "core:testing"
+import "shared:async"
 
 @(test)
 client_submit_stream_refuses_a_nil_client :: proc(t: ^testing.T) {
@@ -31,7 +32,7 @@ client_submit_stream_refuses_a_body_that_cannot_be_repeated :: proc(t: ^testing.
 		{upload_length = 4},
 	)
 	testing.expect_value(t, followed.kind, .Request_Error)
-	testing.expect_value(t, followed.http.kind, .Invalid_Config)
+	testing.expect(t, error_cause(followed.http) == async.HTTP_Error.Invalid_Config)
 
 	plain: Client
 
@@ -47,7 +48,7 @@ client_submit_stream_refuses_a_body_that_cannot_be_repeated :: proc(t: ^testing.
 		{upload_length = 4},
 	)
 	testing.expect_value(t, method.kind, .Request_Error)
-	testing.expect_value(t, method.http.kind, .Invalid_Method)
+	testing.expect(t, error_cause(method.http) == async.HTTP_Error.Invalid_Method)
 }
 
 @(test)
@@ -83,7 +84,7 @@ stream_guards_refuse_the_wrong_slot_before_a_chunk :: proc(t: ^testing.T) {
 	head: Stream_Head
 	testing.expect_value(t, client_stream_take_head(&c, get, &head).kind, .Invalid_State)
 	testing.expect_value(t, client_stream_take_head(&c, {}, &head).kind, .Invalid_Handle)
-	_, missing := client_stream_next(&c, {}, &Body_Chunk{})
+	_, missing := client_stream_next(&c, {}, &async.Owned_Chunk{})
 	testing.expect_value(t, missing.kind, .Invalid_Handle)
 	testing.expect_value(t, client_release(&c, get).kind, .None)
 }
@@ -111,7 +112,7 @@ request_fail_keeps_a_published_head_until_it_is_taken :: proc(t: ^testing.T) {
 		value = "text/plain",
 	}
 
-	request_fail(&s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
+	request_fail(&s, slot, http_failure(async.HTTP_Error.Body_Oversized, .Body_Limit))
 
 	testing.expect_value(t, slot.head_ready, true)
 	testing.expect_value(t, slot.head_taken, false)
@@ -120,13 +121,13 @@ request_fail_keeps_a_published_head_until_it_is_taken :: proc(t: ^testing.T) {
 	testing.expect_value(t, slot.response.headers[0].name, "Content-Type")
 	testing.expect_value(t, slot.response.headers[0].value, "text/plain")
 	testing.expect_value(t, slot.phase, .Done)
-	testing.expect_value(t, slot.error.kind, .Body_Oversized)
+	testing.expect(t, error_cause(slot.error) == async.HTTP_Error.Body_Oversized)
 
 	slot.phase = .Active
 	slot.head_ready = true
 	slot.head_taken = true
 	slot.in_completions = false
 	slot.response.status = .Partial_Content
-	request_fail(&s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
+	request_fail(&s, slot, http_failure(async.HTTP_Error.Body_Oversized, .Body_Limit))
 	testing.expect_value(t, slot.response.status, {})
 }

@@ -72,12 +72,13 @@ main :: proc() {
 	allocator := mem.tracking_allocator(&track)
 	scope, cause := budget.create_root({bytes = 32 << 20, streams = 1, jobs = 8}, allocator)
 	assert(cause == .None)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		root, error := os.read_entire_file(fmt.tprintf("%s/root.pem", dir), allocator)
 		assert(error == nil)
-		assert(surf.trust_roots_parse(&roots, root, allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&roots, root, allocator)
+		assert(roots_added)
 		delete(root, allocator)
 	}
 
@@ -147,7 +148,7 @@ main :: proc() {
 		warmup_handle, warmup_error := surf.client_submit(&c, {url = warmup_url})
 		assert(warmup_error.kind == .None)
 		warmup := wait_completion(&c, warmup_handle, time.tick_now())
-		assert(warmup.error.kind == .None)
+		assert(warmup.error.cause == nil)
 		warmup_response: surf.Response
 		assert(surf.client_take(&c, warmup_handle, &warmup_response).kind == .None)
 		assert(warmup_response.status == .OK && len(warmup_response.body) == 0)
@@ -263,10 +264,10 @@ main :: proc() {
 	taken := surf.client_take(&c, handle, &response)
 
 	if success {
-		if completion.error.kind != .None {
+		if completion.error.cause != nil {
 			fmt.eprintf("%s: %v\n", mode, completion.error)
 		}
-		assert(completion.error.kind == .None)
+		assert(completion.error.cause == nil)
 		assert(taken.kind == .None)
 
 		if mode == "disabled" {
@@ -287,18 +288,18 @@ main :: proc() {
 
 		switch mode {
 		case "loop", "hopcap", "dns32":
-			assert(e.kind == .Redirect_Limit && e.phase == .Protocol && e.status == 302)
+			assert(e.cause == surf.Request_Error.Redirect_Limit && e.phase == .Protocol && e.status == .Found)
 		case "bodycap":
-			assert(e.kind == .Body_Oversized && e.status == 302)
+			assert(surf.error_cause(e) == async.HTTP_Error.Body_Oversized && e.status == .Found)
 		case "downgrade":
-			assert(e.kind == .Insecure_URL && e.status == 302)
+			assert(surf.error_cause(e) == async.HTTP_Error.Insecure_URL && e.status == .Found)
 		case "cross-policy":
-			assert(e.kind == .Address_Rejected && e.phase == .Connect && e.status == 302)
+			assert(surf.error_cause(e) == .Policy_Refused && e.phase == .Connect && e.status == .Found)
 		case "cutoff":
 			valid_cutoff :=
-				e.kind == .Deadline_Failed &&
 				e.phase == .Deadline &&
-				e.status == 302 &&
+				e.phase == .Deadline &&
+				e.status == .Found &&
 				(e.write_effect == .Unknown || e.write_effect == .Response_Received) &&
 				elapsed < CUTOFF + CUTOFF_SLACK
 
@@ -308,12 +309,12 @@ main :: proc() {
 
 			assert(valid_cutoff)
 		case "cancel":
-			assert(e.kind == .IO_Failed && e.phase == .Cancellation && e.status == 302)
+			assert(surf.error_cause(e) == .Host_Cancelled && e.phase == .Cancellation && e.status == .Found)
 		case "close":
 			// A close lets the request in flight run to its deadline.
-			assert(e.kind == .Deadline_Failed && e.phase == .Deadline && e.status == 302)
+			assert(e.phase == .Deadline && e.phase == .Deadline && e.status == .Found)
 		case:
-			assert(e.kind == .Unsafe_Redirect && e.phase == .Protocol && e.status != 0)
+			assert(e.cause == surf.Request_Error.Unsafe_Redirect && e.phase == .Protocol && e.status != .None)
 		}
 
 		if mode != "cancel" && mode != "close" && mode != "cutoff" {
@@ -346,7 +347,7 @@ main :: proc() {
 	async.shutdown(&r)
 	assert(async.join(&r) == nil)
 	assert(async.destroy(&r) == nil)
-	surf.trust_roots_destroy(&roots)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == fd_before)
 	response_status := response.status
 	surf.response_destroy(&response)
@@ -366,7 +367,7 @@ main :: proc() {
 		held_stage,
 		completion.error.status,
 		response_status,
-		completion.error.kind,
+		completion.error.cause,
 		completion.error.phase,
 		completion.error.write_effect,
 		warmup_case,

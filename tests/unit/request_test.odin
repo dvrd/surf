@@ -7,13 +7,19 @@ import "shared:async"
 
 @(test)
 status_redirect_names_the_statuses_that_are_followed :: proc(t: ^testing.T) {
-	for status in ([]int{301, 302, 303, 307, 308}) {
+	for status in ([]async.HTTP_Status {
+			.Moved_Permanently,
+			.Found,
+			.See_Other,
+			.Temporary_Redirect,
+			.Permanent_Redirect,
+		}) {
 		testing.expect(t, status_redirect(status))
 	}
 
-	testing.expect(t, !status_redirect(300))
-	testing.expect(t, !status_redirect(304))
-	testing.expect(t, !status_redirect(200))
+	testing.expect(t, !status_redirect(async.HTTP_Status(300)))
+	testing.expect(t, !status_redirect(.Not_Modified))
+	testing.expect(t, !status_redirect(.OK))
 }
 
 @(test)
@@ -79,97 +85,72 @@ response_limit_uses_the_stream_bound_when_one_is_set :: proc(t: ^testing.T) {
 }
 
 @(test)
-dial_tls_failed_is_a_protocol_failure :: proc(t: ^testing.T) {
-	testing.expect(t, dial_tls_failed(net.Connection_Error.Protocol_Failed))
-	testing.expect(t, !dial_tls_failed(net.Dial_Error.Refused))
-	testing.expect(t, !dial_tls_failed(nil))
-}
-
-@(test)
 exchange_error_classifies_a_call_before_a_dial :: proc(t: ^testing.T) {
-	s: Client_State
 	slot: Slot
-	origin: Origin
-	origin.refused = true
-	slot.origin = &origin
 
-	deadline := exchange_error(&s, &slot, .Deadline_Exceeded)
-	testing.expect_value(t, deadline.kind, .Deadline_Failed)
-	testing.expect_value(t, deadline.phase, .Deadline)
-
-	cancelled := exchange_error(&s, &slot, .Host_Cancelled)
-	testing.expect_value(t, cancelled.kind, .IO_Failed)
-	testing.expect_value(t, cancelled.phase, .Cancellation)
-	testing.expect(t, cancelled.transport == net.Connection_Error.Cancelled)
-
-	allocation: async.Error = mem.Allocator_Error.Out_Of_Memory
-	failed := exchange_error(&s, &slot, allocation)
-	testing.expect_value(t, failed.kind, .Allocation_Failed)
-	testing.expect_value(t, failed.allocation, .Out_Of_Memory)
-
-	slot.origin = nil
-	unbound: async.Error = async.General_Error.Wrong_Phase
-	dial := exchange_error(&s, &slot, unbound)
-	testing.expect_value(t, dial.kind, .Dial_Failed)
-	testing.expect_value(t, dial.phase, .Connect)
-	testing.expect(t, dial.network == nil)
-
-	refused: async.Error = net.Dial_Error.Refused
-	dial = exchange_error(&s, &slot, refused)
-	testing.expect_value(t, dial.kind, .Dial_Failed)
-	testing.expect_value(t, dial.phase, .Unknown)
-	testing.expect(t, dial.network == net.Dial_Error.Refused)
-
-	slot.parsed.secure = true
-	dial = exchange_error(&s, &slot, refused)
-	testing.expect_value(t, dial.kind, .Dial_Failed)
-
-	handshake: async.Error = net.Connection_Error.Protocol_Failed
-	tls := exchange_error(&s, &slot, handshake)
-	testing.expect_value(t, tls.kind, .TLS_Failed)
-	testing.expect_value(t, tls.phase, .TLS)
-
-	slot.origin = &origin
-	rejected := exchange_error(&s, &slot, unbound)
-	testing.expect_value(t, rejected.kind, .Address_Rejected)
-	testing.expect_value(t, rejected.phase, .Connect)
+	for sample in ([]struct {
+			error:  async.Error,
+			secure: bool,
+			phase:  HTTP_Phase,
+		} {
+			{.Deadline_Exceeded, false, .Deadline},
+			{.Host_Cancelled, false, .Cancellation},
+			{.Policy_Refused, false, .Connect},
+			{async.General_Error.Wrong_Phase, false, .Connect},
+			{net.Dial_Error.Refused, false, .Connect},
+			{net.Dial_Error.Refused, true, .Connect},
+			{net.Resolve_Error.Unable_To_Resolve, true, .DNS},
+			{net.Connection_Error.Protocol_Failed, true, .TLS},
+			{net.Connection_Error.Protocol_Failed, false, .Connect},
+		}) {
+		slot.parsed.secure = sample.secure
+		failed := http_error_classify(exchange_error(&slot, sample.error), .Read, .Not_Sent)
+		testing.expect(t, error_cause(failed) == sample.error)
+		testing.expectf(t, failed.phase == sample.phase, "%v: %v", sample.error, failed.phase)
+	}
 }
 
 @(test)
 begin_error_keeps_a_config_refusal_that_has_no_http_detail :: proc(t: ^testing.T) {
 	slot: Slot
-	invalid: async.Error = async.General_Error.Invalid_Config
-	config := begin_error(&slot, invalid)
-	testing.expect_value(t, config.kind, .Invalid_Config)
-	testing.expect_value(t, config.phase, .Configuration)
-	testing.expect_value(t, config.write_effect, .Not_Sent)
 
-	unsupported := begin_error(&slot, .Unsupported_Operation)
-	testing.expect_value(t, unsupported.kind, .Insecure_URL)
+	for sample in ([]struct {
+			error: async.Error,
+			cause: async.Error,
+			phase: HTTP_Phase,
+		} {
+			{async.General_Error.Invalid_Config, async.General_Error.Invalid_Config, .Configuration},
+			{.Unsupported_Operation, async.HTTP_Error.Insecure_URL, .Configuration},
+			{.Handle_Closed, .Handle_Closed, .Cancellation},
+			{.Host_Cancelled, .Host_Cancelled, .Cancellation},
+			{mem.Allocator_Error.Out_Of_Memory, mem.Allocator_Error.Out_Of_Memory, .Admission},
+			{.Deadline_Exceeded, .Deadline_Exceeded, .Configuration},
+			{net.Dial_Error.Refused, net.Dial_Error.Refused, .Configuration},
+		}) {
+		failed := begin_error(&slot, sample.error)
+		testing.expectf(t, error_cause(failed) == sample.cause, "%v: %v", sample.error, failed.cause)
+		testing.expect_value(t, failed.phase, sample.phase)
+		testing.expect_value(t, failed.write_effect, .Not_Sent)
+	}
+}
 
-	closed := begin_error(&slot, .Handle_Closed)
-	testing.expect_value(t, closed.kind, .IO_Failed)
-	testing.expect_value(t, closed.phase, .Cancellation)
-	testing.expect(t, closed.transport == net.Connection_Error.Cancelled)
-
-	cancelled := begin_error(&slot, .Host_Cancelled)
-	testing.expect_value(t, cancelled.kind, .IO_Failed)
-	testing.expect_value(t, cancelled.phase, .Cancellation)
-
-	allocation: async.Error = mem.Allocator_Error.Out_Of_Memory
-	failed := begin_error(&slot, allocation)
-	testing.expect_value(t, failed.kind, .Allocation_Failed)
-	testing.expect_value(t, failed.phase, .Admission)
-	testing.expect_value(t, failed.allocation, .Out_Of_Memory)
-
-	other := begin_error(&slot, .Deadline_Exceeded)
-	testing.expect_value(t, other.kind, .IO_Failed)
-	testing.expect_value(t, other.phase, .Configuration)
-
-	dial: async.Error = net.Dial_Error.Refused
-	other = begin_error(&slot, dial)
-	testing.expect_value(t, other.kind, .IO_Failed)
-	testing.expect_value(t, other.phase, .Configuration)
+@(test)
+response_body_size_is_known_only_when_a_body_follows :: proc(t: ^testing.T) {
+	slot: Slot
+	slot.method = .GET
+	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = 9}), 9)
+	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = -1}), 0)
+	testing.expect_value(t, response_body_size(&slot, {status = 304, content_length = 9}), 0)
+	testing.expect_value(
+		t,
+		response_body_size(&slot, {status = 200, content_length = 9, coding = .Gzip}),
+		0,
+	)
+	slot.stream = true
+	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = 9}), 0)
+	slot.stream = false
+	slot.method = .HEAD
+	testing.expect_value(t, response_body_size(&slot, {status = 200, content_length = 9}), 0)
 }
 
 @(test)

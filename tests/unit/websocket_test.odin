@@ -143,10 +143,10 @@ websocket_open_rejects_bad_requests_synchronously :: proc(t: ^testing.T) {
 	testing.expect_value(t, missing.kind, .Invalid_State)
 	_, scheme := client_websocket_open(&c, "https://127.0.0.1/", {}, &op)
 	testing.expect_value(t, scheme.kind, .Invalid_Config)
-	testing.expect_value(t, scheme.http.kind, .Invalid_URL)
+	testing.expect(t, error_cause(scheme.http) == async.HTTP_Error.Invalid_URL)
 	_, insecure := client_websocket_open(&c, "ws://127.0.0.1:9/", {}, &op)
 	testing.expect_value(t, insecure.kind, .Invalid_Config)
-	testing.expect_value(t, insecure.http.kind, .Insecure_URL)
+	testing.expect(t, error_cause(insecure.http) == async.HTTP_Error.Insecure_URL)
 	_, empty := client_websocket_open(&c, "wss:///ws", {}, &op)
 	testing.expect_value(t, empty.kind, .Invalid_Config)
 	_, negative := client_websocket_open(&c, url, {max_message_size = -1}, &op)
@@ -331,12 +331,12 @@ websocket_tls_loopback_by_address_and_by_name :: proc(t: ^testing.T) {
 		return
 	}
 
-	pool := new(Trust_Roots)
+	pool := new(async.Cert_Pool)
 	defer free(pool)
-	defer trust_roots_destroy(pool)
-	load_error := trust_roots_load_file(pool, "tests/support/credentials/root.pem")
-	testing.expect(t, load_error == .None)
-	if load_error != .None {
+	defer async.cert_pool_destroy(pool)
+	loaded, _ := async.cert_pool_load_file(pool, "tests/support/credentials/root.pem")
+	testing.expect(t, loaded)
+	if !loaded {
 		return
 	}
 
@@ -601,26 +601,26 @@ ws_expect_case :: proc(t: ^testing.T, h: ^Ws_Test, mode: Ws_Peer_Mode) {
 	case .Bad_Accept:
 		testing.expect_value(t, h.peer.status, WS_PEER_OK)
 		testing.expect(t, h.open_error.kind != .None)
-		testing.expect_value(t, h.open_error.upgrade, .Invalid_Accept)
+		testing.expect(t, h.open_error.cause == async.WS_Upgrade_Error.Invalid_Accept)
 		testing.expect(t, !h.clean)
 	case .Unauthorized:
 		testing.expect_value(t, h.peer.status, WS_PEER_OK)
 		testing.expect_value(t, h.open_error.kind, WebSocket_Error_Kind.Refused)
-		testing.expect_value(t, h.open_error.upgrade, .Invalid_Status)
-		testing.expect_value(t, h.open_error.status, 401)
+		testing.expect(t, h.open_error.cause == async.WS_Upgrade_Error.Invalid_Status)
+		testing.expect_value(t, h.open_error.status, .Unauthorized)
 		testing.expect(t, !h.clean)
 	case .Bad_UTF8:
 		testing.expect_value(t, h.peer.status, WS_PEER_OK)
 		testing.expect_value(t, h.open_error.kind, WebSocket_Error_Kind.None)
 		testing.expect_value(t, h.read_error.kind, WebSocket_Error_Kind.Protocol_Failed)
-		testing.expect_value(t, h.read_error.close.reason, WebSocket_Close_Reason.Invalid_Data)
+		testing.expect_value(t, h.read_error.close.reason, async.WS_Close_Reason.Invalid_Data)
 		testing.expect_value(t, h.read_error.close.code, 1007)
 		testing.expect(t, !h.clean)
 	case .Masked:
 		testing.expect_value(t, h.peer.status, WS_PEER_OK)
 		testing.expect_value(t, h.open_error.kind, WebSocket_Error_Kind.None)
 		testing.expect_value(t, h.read_error.kind, WebSocket_Error_Kind.Protocol_Failed)
-		testing.expect_value(t, h.read_error.close.reason, WebSocket_Close_Reason.Protocol_Error)
+		testing.expect_value(t, h.read_error.close.reason, async.WS_Close_Reason.Protocol_Error)
 		testing.expect(t, !h.clean)
 	case .Too_Big:
 		testing.expect_value(t, h.peer.status, WS_PEER_OK)
@@ -642,7 +642,7 @@ ws_expect_case :: proc(t: ^testing.T, h: ^Ws_Test, mode: Ws_Peer_Mode) {
 
 // url is wss:// at the TLS peer; named checks that the hosts file gave
 // 127.0.0.1 for its host.
-ws_tls_echo :: proc(t: ^testing.T, url: string, roots: ^Trust_Roots, named: bool) {
+ws_tls_echo :: proc(t: ^testing.T, url: string, roots: ^async.Cert_Pool, named: bool) {
 	h := new(Ws_Test)
 	defer free(h)
 	defer ws_test_stop(h)
@@ -711,13 +711,13 @@ ws_tls_platform_roots :: proc(t: ^testing.T, port: int) {
 	ws_test_stop(h)
 	testing.expect_value(t, h.saw_open, 1)
 	testing.expect_value(t, h.open_error.kind, WebSocket_Error_Kind.TLS_Failed)
-	testing.expect(t, h.open_error.tls_error != .None)
+	testing.expect(t, error_is_tls(h.open_error.cause))
 	testing.expect(t, h.read_n == 0 && !h.clean)
 }
 
 // wrong.example resolves to the peer through a stub name server; its
 // certificate names only localhost and 127.0.0.1.
-ws_tls_wrong_host :: proc(t: ^testing.T, port: int, roots: ^Trust_Roots) {
+ws_tls_wrong_host :: proc(t: ^testing.T, port: int, roots: ^async.Cert_Pool) {
 	dns := new(Ws_Dns)
 	defer free(dns)
 	dns.answer = true
@@ -752,7 +752,7 @@ ws_tls_wrong_host :: proc(t: ^testing.T, port: int, roots: ^Trust_Roots) {
 	ws_test_stop(h)
 	testing.expect_value(t, h.saw_open, 1)
 	testing.expect_value(t, h.open_error.kind, WebSocket_Error_Kind.TLS_Failed)
-	testing.expect(t, h.open_error.tls_error != .None)
+	testing.expect(t, error_is_tls(h.open_error.cause))
 	testing.expect(t, h.read_n == 0 && !h.clean)
 }
 
@@ -1651,7 +1651,7 @@ websocket_rejects_the_endpoint_before_connect :: proc(t: ^testing.T) {
 	defer free(harness)
 	defer free(dns)
 	testing.expect_value(t, harness.error.kind, WebSocket_Error_Kind.Address_Rejected)
-	testing.expect_value(t, harness.error.status, 0)
+	testing.expect_value(t, harness.error.status, .None)
 	testing.expect_value(t, harness.calls, 1)
 	testing.expect_value(t, string(harness.host[:harness.host_n]), "ws.example")
 	testing.expect(t, ws_policy_loopback(harness))
@@ -1688,7 +1688,7 @@ websocket_unresolvable_name_fails_before_connect :: proc(t: ^testing.T) {
 
 	defer free(harness)
 	defer free(dns)
-	_, resolving := harness.error.network.(net.Resolve_Error)
+	_, resolving := harness.error.cause.(net.Resolve_Error)
 	testing.expect_value(t, harness.error.kind, WebSocket_Error_Kind.Resolve_Failed)
 	testing.expect(t, resolving)
 	testing.expect_value(t, harness.calls, 0)
@@ -2123,7 +2123,7 @@ websocket_fill_accepts_only_a_websocket_scheme :: proc(t: ^testing.T) {
 			testing.expect_value(t, slot.url.host, c.host)
 			testing.expect_value(t, slot.url.port, c.port)
 		} else {
-			testing.expect_value(t, filled.http.kind, HTTP_Error_Kind.Invalid_URL)
+			testing.expect(t, error_cause(filled.http) == async.HTTP_Error.Invalid_URL)
 		}
 
 		websocket_free(&s, &slot)
@@ -2140,50 +2140,6 @@ websocket_options_valid_allows_ping_off_and_refuses_a_negative_bound :: proc(t: 
 	testing.expect(t, !websocket_options_valid({max_message_size = 16, max_queued_bytes = 8}))
 	testing.expect(t, websocket_options_valid({max_message_size = 8, max_queued_bytes = 8}))
 	testing.expect(t, !websocket_options_valid({ping_interval = -time.Second}))
-}
-
-@(test)
-websocket_message_kind_round_trips :: proc(t: ^testing.T) {
-	for kind in WebSocket_Message_Kind {
-		testing.expect_value(t, websocket_message_kind(websocket_message_async(kind)), kind)
-	}
-
-	for kind in async.WS_Message_Kind {
-		testing.expect_value(t, websocket_message_async(websocket_message_kind(kind)), kind)
-	}
-}
-
-@(test)
-websocket_close_keeps_the_reason_code_and_clean_flag :: proc(t: ^testing.T) {
-	for reason in async.WS_Close_Reason {
-		mapped := websocket_close({reason = reason, clean = true, code = 1000, peer_code = 1001})
-		testing.expect(t, mapped.clean)
-		testing.expect_value(t, mapped.code, u16(1000))
-		testing.expect_value(t, mapped.peer_code, u16(1001))
-
-		switch reason {
-		case .None:
-			testing.expect_value(t, mapped.reason, .None)
-		case .Refused:
-			testing.expect_value(t, mapped.reason, .Refused)
-		case .Peer_Close:
-			testing.expect_value(t, mapped.reason, .Peer_Close)
-		case .Local_Close:
-			testing.expect_value(t, mapped.reason, .Local_Close)
-		case .Protocol_Error:
-			testing.expect_value(t, mapped.reason, .Protocol_Error)
-		case .Invalid_Data:
-			testing.expect_value(t, mapped.reason, .Invalid_Data)
-		case .Too_Big:
-			testing.expect_value(t, mapped.reason, .Too_Big)
-		case .Timeout:
-			testing.expect_value(t, mapped.reason, .Timeout)
-		case .Transport:
-			testing.expect_value(t, mapped.reason, .Transport)
-		case .Cancelled:
-			testing.expect_value(t, mapped.reason, .Cancelled)
-		}
-	}
 }
 
 @(test)
@@ -2214,7 +2170,7 @@ websocket_error_names_the_cause :: proc(t: ^testing.T) {
 		failure = async.TLS_General_Error.Invalid_Config,
 	})
 	testing.expect_value(t, tls.kind, .TLS_Failed)
-	testing.expect_value(t, tls.tls_error, .Invalid_Config)
+	testing.expect(t, tls.cause == async.TLS_General_Error.Invalid_Config)
 
 	testing.expect_value(t, websocket_error({error = .Host_Cancelled}).kind, .Cancelled)
 	testing.expect_value(t, websocket_error({error = .Stopping}).kind, .Cancelled)
@@ -2232,59 +2188,19 @@ websocket_error_names_the_cause :: proc(t: ^testing.T) {
 
 	allocation := websocket_error({error = mem.Allocator_Error.Out_Of_Memory})
 	testing.expect_value(t, allocation.kind, .Allocation_Failed)
-	testing.expect_value(t, allocation.allocation, .Out_Of_Memory)
+	testing.expect(t, allocation.cause == mem.Allocator_Error.Out_Of_Memory)
 
 	dialed := websocket_error({error = net.Dial_Error.Refused})
 	testing.expect_value(t, dialed.kind, .Dial_Failed)
-	testing.expect(t, dialed.network == net.Dial_Error.Refused)
+	testing.expect(t, dialed.cause == net.Dial_Error.Refused)
 
 	resolved := websocket_error({error = net.Resolve_Error.Unable_To_Resolve})
 	testing.expect_value(t, resolved.kind, .Resolve_Failed)
 
 	upgraded := websocket_error({error = async.WS_Upgrade_Error.Invalid_Accept})
 	testing.expect_value(t, upgraded.kind, .Protocol_Failed)
-	testing.expect_value(t, upgraded.upgrade, .Invalid_Accept)
+	testing.expect(t, upgraded.cause == async.WS_Upgrade_Error.Invalid_Accept)
 
 	kept := websocket_error({kind = .Destination_Undersized, error = .EOF})
 	testing.expect_value(t, kept.kind, .Destination_Undersized)
-}
-
-@(test)
-websocket_upgrade_failure_names_each_handshake_cause :: proc(t: ^testing.T) {
-	for error in async.WS_Upgrade_Error {
-		got := websocket_upgrade_failure(error)
-
-		switch error {
-		case .None:
-			testing.expect_value(t, got, .None)
-		case .Invalid_Status:
-			testing.expect_value(t, got, .Invalid_Status)
-		case .Malformed_Header:
-			testing.expect_value(t, got, .Malformed_Header)
-		case .Header_Incomplete:
-			testing.expect_value(t, got, .Header_Incomplete)
-		case .Header_Oversized:
-			testing.expect_value(t, got, .Header_Oversized)
-		case .Missing_Upgrade:
-			testing.expect_value(t, got, .Missing_Upgrade)
-		case .Missing_Connection:
-			testing.expect_value(t, got, .Missing_Connection)
-		case .Missing_Accept:
-			testing.expect_value(t, got, .Missing_Accept)
-		case .Invalid_Accept:
-			testing.expect_value(t, got, .Invalid_Accept)
-		case .Duplicate_Accept:
-			testing.expect_value(t, got, .Duplicate_Accept)
-		case .Unoffered_Subprotocol:
-			testing.expect_value(t, got, .Unoffered_Subprotocol)
-		case .Unsupported_Extensions:
-			testing.expect_value(t, got, .Unsupported_Extensions)
-		case .Invalid_Host, .Invalid_Target, .Invalid_Origin, .Invalid_Subprotocol,
-		     .Duplicate_Subprotocol, .Destination_Undersized, .Overlapping_Buffers, .Invalid_Method,
-		     .Invalid_HTTP_Version, .Missing_Host, .Duplicate_Host, .Missing_Key, .Invalid_Key,
-		     .Duplicate_Key, .Missing_Version, .Duplicate_Version, .Unsupported_Version,
-		     .Duplicate_Origin, .Invalid_Protocol, .Unexpected_Field, .Too_Many_Subprotocols:
-			testing.expect_value(t, got, .Invalid_Request)
-		}
-	}
 }

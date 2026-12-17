@@ -6,17 +6,17 @@ import "shared:async"
 // Copies the head into response, owned by allocator. The body starts empty.
 response_head_copy :: proc(
 	response: ^Response,
-	status: int,
+	status: async.HTTP_Status,
 	headers: []async.HTTP_Header,
 	allocator: mem.Allocator,
 ) -> HTTP_Error {
 	storage, fields, error := header_fields_copy(headers, allocator)
 	if error != nil {
-		return {kind = .Allocation_Failed, allocation = error, phase = .Read}
+		return http_failure(error, .Read)
 	}
 
 	response^ = {
-		http           = {status = async.HTTP_Status(status), headers = fields},
+		http           = {status = status, headers = fields},
 		header_storage = storage,
 		allocator      = allocator,
 	}
@@ -32,7 +32,7 @@ response_trailers_copy :: proc(response: ^Response, trailers: []async.HTTP_Heade
 
 	storage, fields, error := header_fields_copy(trailers, response.allocator)
 	if error != nil {
-		return {kind = .Allocation_Failed, allocation = error, phase = .Read}
+		return http_failure(error, .Read)
 	}
 
 	response.trailers, response.trailer_storage = fields, storage
@@ -46,15 +46,15 @@ response_clone :: proc(source: ^Response, allocator: mem.Allocator) -> (Response
 
 	if failure := response_head_copy(
 		&result,
-		int(source.status),
+		source.status,
 		source.headers,
 		allocator,
-	); failure.kind != .None {
+	); failure.cause != nil {
 		return {}, failure
 	}
 
 	if failure := response_trailers_copy(&result, source.trailers);
-	   failure.kind != .None {
+	   failure.cause != nil {
 		response_destroy(&result)
 		return {}, failure
 	}
@@ -62,12 +62,9 @@ response_clone :: proc(source: ^Response, allocator: mem.Allocator) -> (Response
 	if len(source.body) > 0 {
 		if _, error := append(&result.body_storage, ..source.body); error != nil {
 			response_destroy(&result)
-			return {}, {
-				kind = .Allocation_Failed,
-				allocation = error,
-				phase = .Read,
-				status = int(source.status),
-			}
+			failure := http_failure(error, .Read)
+			failure.status = source.status
+			return {}, failure
 		}
 	}
 
