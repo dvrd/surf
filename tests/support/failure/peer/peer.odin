@@ -185,7 +185,7 @@ serve :: proc(job: ^Job) {
 		}
 		write_all(
 			job.fd,
-			"HTTP/1.1 307 Temporary Redirect\r\nContent-Length: 0\r\nLocation: /dir/../final\r\n\r\n",
+			"HTTP/1.1 307 Temporary Redirect\r\nContent-Length: 0\r\nLocation: /dir/../final\r\nConnection: close\r\n\r\n",
 		)
 	} else if path == "/final" {
 		write_all(

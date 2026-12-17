@@ -343,7 +343,14 @@ main :: proc() {
 			assert(surf.client_take(c, handle, &response).kind == .None)
 			assert(response.status == .OK && string(response.body) == "response")
 		} else if mode == 1 {
-			assert(surf.error_cause(completion.error) == mem.Allocator_Error.Out_Of_Memory)
+			cause := surf.error_cause(completion.error)
+			fmt.assertf(
+				cause == mem.Allocator_Error.Out_Of_Memory,
+				"allocation %d of %v bytes failed, and the request ended with %v",
+				point,
+				p.sizes[:p.armed_calls],
+				completion.error,
+			)
 		}
 
 		assert(surf.client_release(c, handle).kind == .None)
