@@ -41,7 +41,7 @@ WebSocket_Options :: struct {
 	// More request fields; none may repeat the handshake's own.
 	headers:           []Header,
 	// One whole message, one received frame, the bytes queued for writing and
-	// the fragments of one message.
+	// the fragments of one message. The queue must hold the largest message.
 	max_message_size:  int,
 	max_frame_payload: int,
 	max_queued_bytes:  int,
@@ -71,11 +71,6 @@ WebSocket_Op_Kind :: enum {
 	Close,
 }
 
-WebSocket_Message_Kind :: enum {
-	Text,
-	Binary,
-}
-
 WebSocket_Error_Kind :: enum {
 	None,
 	// The options, or the TLS configuration, were refused.
@@ -94,9 +89,9 @@ WebSocket_Error_Kind :: enum {
 	// The name is in no hosts file entry and DNS gave no address.
 	Resolve_Failed,
 	Dial_Failed,
-	// tls_error says why.
+	// cause says why.
 	TLS_Failed,
-	// The peer broke the protocol: a bad handshake answer (upgrade), a bad
+	// The peer broke the protocol: a bad handshake answer (cause), a bad
 	// frame, or text that is not UTF-8 (close.reason).
 	Protocol_Failed,
 	// A message or frame over the configured limits, in either direction.
@@ -108,69 +103,15 @@ WebSocket_Error_Kind :: enum {
 	Allocation_Failed,
 }
 
-// Why the server's answer was not a valid upgrade.
-WebSocket_Upgrade_Failure :: enum {
-	None,
-	Invalid_Status,
-	Malformed_Header,
-	Header_Incomplete,
-	Header_Oversized,
-	Missing_Upgrade,
-	Missing_Connection,
-	Missing_Accept,
-	Invalid_Accept,
-	Duplicate_Accept,
-	Unoffered_Subprotocol,
-	Unsupported_Extensions,
-	// The request could not be built: host, target, origin or subprotocols.
-	Invalid_Request,
-}
-
-WebSocket_Close_Reason :: enum {
-	None,
-	// The server refused the upgrade.
-	Refused,
-	// The peer sent Close first.
-	Peer_Close,
-	// client_websocket_close, or the client closing.
-	Local_Close,
-	// The peer broke the protocol: Close 1002.
-	Protocol_Error,
-	// Text or a close reason that is not UTF-8: Close 1007.
-	Invalid_Data,
-	// Over the configured limits: Close 1009.
-	Too_Big,
-	// An idle, frame, message, write or close timeout.
-	Timeout,
-	// The connection failed or ended without a Close.
-	Transport,
-	// The session was cancelled or released.
-	Cancelled,
-}
-
-// How a session ended.
-WebSocket_Close :: struct {
-	reason:    WebSocket_Close_Reason,
-	// Both Close frames were exchanged.
-	clean:     bool,
-	// The code this side sent and the code the peer sent: 1005 for a Close
-	// without one, 1006 when no Close was sent or received.
-	code:      u16,
-	peer_code: u16,
-}
-
 WebSocket_Error :: struct {
-	kind:       WebSocket_Error_Kind,
-	// A refused or invalid upgrade: the answer's status and what was wrong.
-	status:     int,
-	upgrade:    WebSocket_Upgrade_Failure,
-	// The upgrade exchange's HTTP failure.
-	http:       HTTP_Error_Kind,
-	tls_error:  TLS_Failure,
-	network:    net.Network_Error,
-	allocation: mem.Allocator_Error,
+	kind:   WebSocket_Error_Kind,
+	// What async reported: an async.WS_Upgrade_Error for a bad upgrade answer,
+	// a TLS error for a failed handshake, the socket's error otherwise.
+	cause:  async.Error,
+	// A refused or invalid upgrade: the answer's status.
+	status: async.HTTP_Status,
 	// How the session ended, once it did.
-	close:      WebSocket_Close,
+	close:  async.WS_Close,
 }
 
 // What the task knows when an operation ends, in async's terms; kind, when
@@ -191,7 +132,7 @@ WebSocket_Op :: struct {
 	user_data: rawptr,
 	kind:      WebSocket_Op_Kind,
 	// Read: the kind that arrived. Write: the kind sent.
-	message:   WebSocket_Message_Kind,
+	message:   async.WS_Message_Kind,
 	// Read: the destination. Write: the payload.
 	buffer:    []u8,
 	// Read: the message's size, also when it did not fit. Write: bytes queued.
@@ -280,7 +221,7 @@ client_websocket_open :: proc(
 		websocket_free(s, &prepared)
 		return {}, {
 			kind = .Invalid_Config,
-			http = {kind = .Insecure_URL, phase = .Configuration, write_effect = .Not_Sent},
+			http = http_failure(async.HTTP_Error.Insecure_URL, .Configuration, .Not_Sent),
 		}
 	}
 
@@ -355,7 +296,7 @@ client_websocket_write :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
 	op: ^WebSocket_Op,
-	kind: WebSocket_Message_Kind,
+	kind: async.WS_Message_Kind,
 	src: []u8,
 ) -> Client_Error {
 	if kind == .Text && !utf8.valid_string(string(src)) {
@@ -531,7 +472,11 @@ client_websocket_subprotocol :: proc(
 // ---- opening ----
 
 websocket_options_valid :: proc(o: WebSocket_Options) -> bool {
+	message := o.max_message_size if o.max_message_size > 0 else async.WS_DEFAULT_MESSAGE_BYTES
+	queued := o.max_queued_bytes if o.max_queued_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
+
 	return(
+		queued >= message &&
 		o.max_message_size >= 0 &&
 		o.max_frame_payload >= 0 &&
 		o.max_queued_bytes >= 0 &&
@@ -592,24 +537,21 @@ websocket_fill :: proc(
 	at += copy(storage, url)
 	parsed, parse_error := async.http_url_parse(string(storage[:at]))
 	if parse_error != nil {
-		http := HTTP_Error {
-			phase = .Configuration,
-			write_effect = .Not_Sent,
-		}
-		if kind, ok := parse_error.(async.HTTP_Error); ok {
-			http.kind = http_error_kind(kind)
-		} else if alloc, is_alloc := parse_error.(mem.Allocator_Error); is_alloc {
-			http.kind = .Allocation_Failed
-			http.allocation = alloc
+		cause: async.Error
+		switch reason in parse_error {
+		case async.HTTP_Error:
+			cause = reason
+		case mem.Allocator_Error:
+			cause = reason
 		}
 
-		return {kind = .Invalid_Config, http = http}
+		return {kind = .Invalid_Config, http = http_failure(cause, .Configuration, .Not_Sent)}
 	}
 
 	if !async.http_url_is_websocket(parsed) || len(parsed.host) > len(slot.sni) {
 		return {
 			kind = .Invalid_Config,
-			http = {kind = .Invalid_URL, phase = .Configuration, write_effect = .Not_Sent},
+			http = http_failure(async.HTTP_Error.Invalid_URL, .Configuration, .Not_Sent),
 		}
 	}
 
@@ -783,15 +725,15 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 	if s.config.address_policy != nil {
 		dial.address_policy = websocket_policy
-		dial.policy_user = slot
+		dial.address_policy_user = slot
 	}
 
 	if slot.url.secure {
-		cache := client_session_cache(s)
+		cache := s.config.tls.session_cache
 		dial.tls = async.Dial_TLS {
 			server_name          = sni_lower(slot.sni[:], host),
-			root_cas             = client_roots(s),
-			certificates         = client_credentials(s),
+			root_cas             = s.config.tls.roots,
+			certificates         = s.config.tls.certificates,
 			client_session_cache = cache,
 			remember_tickets     = cache != nil,
 		}
@@ -922,7 +864,7 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 			progressed = true
 		} else if async.ws_session_message_next(&slot.ws, &message) == nil {
 			slot.read_op = nil
-			read.message = websocket_message_kind(message.kind)
+			read.message = message.kind
 			read.n = len(message.payload)
 			result: WebSocket_Result
 
@@ -946,7 +888,7 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 		} else {
 			sent := async.ws_session_message_send(
 				&slot.ws,
-				websocket_message_async(write.message),
+				write.message,
 				write.buffer,
 			)
 			if sent == .Pending {
@@ -1227,61 +1169,14 @@ websocket_op_start :: proc(op: ^WebSocket_Op, kind: WebSocket_Op_Kind) {
 	}
 }
 
-// ---- conversions ----
-
-websocket_message_kind :: proc(kind: async.WS_Message_Kind) -> WebSocket_Message_Kind {
-	switch kind {
-	case .Text:
-		return .Text
-	case .Binary:
-		return .Binary
-	}
-
-	return .Binary
-}
-
-websocket_message_async :: proc(kind: WebSocket_Message_Kind) -> async.WS_Message_Kind {
-	switch kind {
-	case .Text:
-		return .Text
-	case .Binary:
-		return .Binary
-	}
-
-	return .Binary
-}
+// ---- errors ----
 
 websocket_error :: proc(result: WebSocket_Result) -> WebSocket_Error {
 	detail := result.failure if result.failure != nil else result.error
 	reported := WebSocket_Error {
-		status     = result.status,
-		network    = error_network(result.error),
-		allocation = error_allocation(result.error),
-		close      = websocket_close(result.close),
-	}
-	if reported.network == nil {
-		reported.network = error_network(detail)
-	}
-
-	if reported.allocation == nil {
-		reported.allocation = error_allocation(detail)
-	}
-
-	if upgrade, ok := detail.(async.WS_Upgrade_Error); ok {
-		reported.upgrade = websocket_upgrade_failure(upgrade)
-	}
-
-	if http_kind, ok := detail.(async.HTTP_Error); ok {
-		reported.http = http_error_kind(http_kind)
-	}
-
-	tls, carried := tls_failure(detail)
-	if tls == .None {
-		tls, carried = tls_failure(result.error)
-	}
-	reported.tls_error = tls
-	if reported.network == nil {
-		reported.network = carried
+		cause  = detail,
+		status = async.HTTP_Status(result.status),
+		close  = result.close,
 	}
 
 	if result.kind != .None {
@@ -1289,46 +1184,43 @@ websocket_error :: proc(result: WebSocket_Result) -> WebSocket_Error {
 		return reported
 	}
 
-	cause := result.error if result.error != nil else detail
-	if cause == nil {
+	error := result.error if result.error != nil else detail
+	_, is_upgrade := detail.(async.WS_Upgrade_Error)
+	is_tls := error_is_tls(detail) || error_is_tls(error)
+
+	if error == nil {
 		reported.kind = .None
-	} else if cause == async.General_Error.Invalid_Config {
-		reported.kind = .TLS_Failed if tls != .None else .Invalid_Config
-	} else if cause == .Host_Cancelled || cause == .Stopping {
+	} else if error == async.General_Error.Invalid_Config {
+		reported.kind = .TLS_Failed if is_tls else .Invalid_Config
+	} else if error == .Host_Cancelled || error == .Stopping {
 		reported.kind = .Cancelled
-	} else if cause == .Handle_Closed {
+	} else if error == .Handle_Closed {
 		reported.kind = .Closed
-	} else if cause == .EOF {
+	} else if error == .EOF {
 		reported.kind = .Peer_Closed
-	} else if cause == .Deadline_Exceeded {
+	} else if error == .Deadline_Exceeded {
 		reported.kind = .Timeout
-	} else if cause == .Policy_Refused {
-		refused := reported.status != 0 || reported.upgrade != .None
+	} else if error == .Policy_Refused {
+		refused := reported.status != .None || is_upgrade
 		reported.kind = .Refused if refused else .Address_Rejected
-	} else if cause == async.General_Error.Capacity {
+	} else if error == async.General_Error.Capacity {
 		reported.kind = .Message_Oversized
-	} else if error_allocation(cause) != nil {
+	} else if error_is_allocation(error) {
 		reported.kind = .Allocation_Failed
+	} else if is_tls {
+		reported.kind = .TLS_Failed
+	} else if is_upgrade {
+		reported.kind = .Protocol_Failed
 	} else {
-		reported.kind = websocket_network_kind(reported)
+		reported.kind = websocket_network_kind(error)
 	}
 
 	return reported
 }
 
-websocket_network_kind :: proc(failure: WebSocket_Error) -> WebSocket_Error_Kind {
-	if failure.tls_error != .None &&
-	   failure.tls_error != .Close_Notify &&
-	   failure.tls_error != .Transport {
-		return .TLS_Failed
-	}
-
-	if failure.upgrade != .None {
-		return .Protocol_Failed
-	}
-
-	#partial switch cause in failure.network {
-	case net.Resolve_Error, net.DNS_Error:
+websocket_network_kind :: proc(error: async.Error) -> WebSocket_Error_Kind {
+	#partial switch cause in error {
+	case net.Resolve_Error:
 		return .Resolve_Failed
 	case net.Dial_Error:
 		return .Dial_Failed
@@ -1339,86 +1231,4 @@ websocket_network_kind :: proc(failure: WebSocket_Error) -> WebSocket_Error_Kind
 	}
 
 	return .IO_Failed
-}
-
-websocket_close :: proc(close: async.WS_Close) -> WebSocket_Close {
-	reason: WebSocket_Close_Reason
-
-	switch close.reason {
-	case .None:
-		reason = .None
-	case .Refused:
-		reason = .Refused
-	case .Peer_Close:
-		reason = .Peer_Close
-	case .Local_Close:
-		reason = .Local_Close
-	case .Protocol_Error:
-		reason = .Protocol_Error
-	case .Invalid_Data:
-		reason = .Invalid_Data
-	case .Too_Big:
-		reason = .Too_Big
-	case .Timeout:
-		reason = .Timeout
-	case .Transport:
-		reason = .Transport
-	case .Cancelled:
-		reason = .Cancelled
-	}
-
-	return {reason = reason, clean = close.clean, code = close.code, peer_code = close.peer_code}
-}
-
-websocket_upgrade_failure :: proc(error: async.WS_Upgrade_Error) -> WebSocket_Upgrade_Failure {
-	switch error {
-	case .None:
-		return .None
-	case .Invalid_Status:
-		return .Invalid_Status
-	case .Malformed_Header:
-		return .Malformed_Header
-	case .Header_Incomplete:
-		return .Header_Incomplete
-	case .Header_Oversized:
-		return .Header_Oversized
-	case .Missing_Upgrade:
-		return .Missing_Upgrade
-	case .Missing_Connection:
-		return .Missing_Connection
-	case .Missing_Accept:
-		return .Missing_Accept
-	case .Invalid_Accept:
-		return .Invalid_Accept
-	case .Duplicate_Accept:
-		return .Duplicate_Accept
-	case .Unoffered_Subprotocol:
-		return .Unoffered_Subprotocol
-	case .Unsupported_Extensions:
-		return .Unsupported_Extensions
-	case .Invalid_Host,
-	     .Invalid_Target,
-	     .Invalid_Origin,
-	     .Invalid_Subprotocol,
-	     .Duplicate_Subprotocol,
-	     .Destination_Undersized,
-	     .Overlapping_Buffers,
-	     .Invalid_Method,
-	     .Invalid_HTTP_Version,
-	     .Missing_Host,
-	     .Duplicate_Host,
-	     .Missing_Key,
-	     .Invalid_Key,
-	     .Duplicate_Key,
-	     .Missing_Version,
-	     .Duplicate_Version,
-	     .Unsupported_Version,
-	     .Duplicate_Origin,
-	     .Invalid_Protocol,
-	     .Unexpected_Field,
-	     .Too_Many_Subprotocols:
-		return .Invalid_Request
-	}
-
-	return .Invalid_Request
 }

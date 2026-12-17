@@ -299,7 +299,7 @@ cancel_verify :: proc(item: cancel_Case, native, peer: json.Value) -> string {
 	deadline := item.action == "total" || item.action == "setup" || item.action == "close"
 	if deadline {
 		elapsed, elapsed_ok := support.f64_field(native, "elapsed_ms")
-		if !support.eq_string(native, "error", "Deadline_Failed") ||
+		if !support.eq_string(native, "error", "Deadline_Exceeded") ||
 		   !support.eq_string(native, "phase", "Deadline") ||
 		   !elapsed_ok ||
 		   elapsed >= 2000 {

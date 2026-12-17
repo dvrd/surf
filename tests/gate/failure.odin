@@ -147,7 +147,7 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 		return 0, "connections"
 	}
 	if mode == 0 {
-		if !support.eq_string(native, "error", "None") ||
+		if !support.eq_string(native, "error", "nil") ||
 		   len(events) != 2 ||
 		   !support.eq_int(native, "hits", 0) {
 			return 0, "healthy"
@@ -159,14 +159,14 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 	}
 	switch mode {
 	case 1:
-		if !support.eq_string(native, "error", "Allocation_Failed") {
+		if !support.eq_string(native, "error", "Out_Of_Memory") {
 			return 0, "allocation"
 		}
 	case 8:
 		cancelled :=
-			support.eq_string(native, "error", "IO_Failed") &&
+			support.eq_string(native, "error", "Host_Cancelled") &&
 			support.eq_string(native, "phase", "Cancellation")
-		finished := support.eq_string(native, "error", "None") && two
+		finished := support.eq_string(native, "error", "nil") && two
 		// Point 4 waits on the network afterwards, so its cancel always lands
 		// first. A later point may finish before the cancel does.
 		point, point_found := support.int_field(native, "point")
@@ -177,7 +177,7 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 			return 0, "cancellation"
 		}
 	case 9:
-		if !support.eq_string(native, "error", "None") || !two {
+		if !support.eq_string(native, "error", "nil") || !two {
 			return 0, "close"
 		}
 	case 10:

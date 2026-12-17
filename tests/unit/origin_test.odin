@@ -74,7 +74,6 @@ origin_policy_refuses_with_the_url_host :: proc(t: ^testing.T) {
 		port    = 443,
 	}
 	testing.expect(t, origin_policy("ignored.example", {endpoint}, &o))
-	testing.expect(t, !o.refused)
 	testing.expect_value(t, seen.host, "example.com")
 	testing.expect_value(t, seen.n, 1)
 
@@ -83,68 +82,31 @@ origin_policy_refuses_with_the_url_host :: proc(t: ^testing.T) {
 	}
 	s.config.address_policy = refuse
 	testing.expect(t, !origin_policy("example.com", {endpoint}, &o))
-	testing.expect(t, o.refused)
 
-	o.refused = false
 	s.config.address_policy = record
 	testing.expect(t, !origin_policy("example.com", {}, &o))
-	testing.expect(t, o.refused)
 	testing.expect_value(t, seen.n, 1)
 }
 
 @(test)
-origin_policy_stores_the_latest_answer :: proc(t: ^testing.T) {
+client_h3_pool_borrows_the_configured_pool :: proc(t: ^testing.T) {
 	s: Client_State
-	o: Origin
-	o.s = &s
-	o.host = "example.com"
-	endpoint := net.Endpoint {
-		address = net.IP4_Address{8, 8, 8, 8},
-		port    = 443,
-	}
-
-	refuse := proc(_: string, _: []net.Endpoint, _: rawptr) -> bool {
-		return false
-	}
-
-	s.config.address_policy = refuse
-	testing.expect(t, !origin_policy("example.com", {endpoint}, &o))
-	testing.expect(t, o.refused)
-
-	allow := proc(_: string, _: []net.Endpoint, _: rawptr) -> bool {
-		return true
-	}
-
-	s.config.address_policy = allow
-	testing.expect(t, origin_policy("example.com", {endpoint}, &o))
-	testing.expect(t, !o.refused)
-	testing.expect(t, !origin_policy("example.com", {}, &o))
-	testing.expect(t, o.refused)
-}
-
-@(test)
-client_roots_borrows_configured_roots :: proc(t: ^testing.T) {
-	s: Client_State
-	testing.expect(t, client_roots(&s) == nil)
-
-	roots: Trust_Roots
-	s.config.tls.roots = &roots
-	testing.expect(t, client_roots(&s) == &roots._pool)
-	testing.expect(t, client_credentials(&s) == nil)
-	testing.expect(t, client_session_cache(&s) == nil)
 	testing.expect(t, client_name_servers(&s) == nil)
 
-	pool: HTTP3_Pool
+	pool: async.H3_Pool
 	s.config.http3_pool = &pool
-	testing.expect(t, client_h3_pool(&s) == &pool._pool)
-	testing.expect(t, s.h3_pool == &pool._pool)
+	testing.expect(t, client_h3_pool(&s) == &pool)
+	testing.expect(t, s.h3_pool == &pool)
 	testing.expect(t, !s.own_h3)
+	// A borrowed pool is the caller's to close.
+	testing.expect(t, client_pool_close(&s))
+	testing.expect(t, s.h3_pool == &pool)
 }
 
 @(test)
 origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	s: Client_State
-	roots: Trust_Roots
+	roots: async.Cert_Pool
 	s.config.tls.roots = &roots
 	s.config.timeout = 5 * time.Second
 	s.capacities.requests = 4
@@ -167,13 +129,13 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	tls, present := built.dial.tls.?
 	testing.expect(t, present)
 	testing.expect_value(t, tls.server_name, "example.com")
-	testing.expect(t, tls.root_cas == &roots._pool)
+	testing.expect(t, tls.root_cas == &roots)
 	testing.expect(t, !tls.remember_tickets)
 	testing.expect(t, built.dial.address_policy == origin_policy)
-	testing.expect(t, built.dial.policy_user == rawptr(&o))
+	testing.expect(t, built.dial.address_policy_user == rawptr(&o))
 	testing.expect(t, .HTTP1 in built.protocols)
-	testing.expect(t, .H2 in built.protocols)
-	testing.expect(t, .H3 not_in built.protocols)
+	testing.expect(t, .HTTP2 in built.protocols)
+	testing.expect(t, .HTTP3 not_in built.protocols)
 	testing.expect_value(t, built.dial_timeout, 5 * time.Second)
 	testing.expect_value(t, built.max_connections, 3)
 	testing.expect_value(t, built.max_queued, 4)
@@ -194,7 +156,7 @@ origin_config_names_the_lowered_host_and_tcp_protocols :: proc(t: ^testing.T) {
 	plain := origin_config(&s, &o)
 	_, plain_tls := plain.dial.tls.?
 	testing.expect(t, !plain_tls)
-	testing.expect(t, .H3 not_in plain.protocols)
+	testing.expect(t, .HTTP3 not_in plain.protocols)
 }
 
 @(test)

@@ -341,8 +341,8 @@ validate :: proc(mode: string, size: int, encrypted: bool, native, peer: json.Va
 
 validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> string {
 	if detail, decoded := decoder_detail(mode); decoded {
-		if !support.eq_string(native, "http_kind", "Content_Decoding_Failed") ||
-		   !support.eq_string(native, "decoding", detail) {
+		if !support.eq_string(native, "phase", "Decode") ||
+		   !support.eq_string(native, "cause", detail) {
 			return "decoder"
 		}
 	}
@@ -375,7 +375,7 @@ validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> str
 		}
 	}
 	if mode == "upload-overrun" {
-		if !support.eq_string(native, "http_kind", "Invalid_Config") ||
+		if !support.eq_string(native, "cause", "Invalid_Config") ||
 		   !support.eq_string(native, "phase", "Write") {
 			return "overrun"
 		}
@@ -384,7 +384,7 @@ validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> str
 		}
 	}
 	if mode == "upload-source-error" || mode == "upload-source-error-blocked" {
-		if !support.eq_string(native, "source_io", "Unexpected_EOF") ||
+		if !support.eq_string(native, "cause", "Unexpected_EOF") ||
 		   !support.eq_string(native, "phase", "Write") {
 			return "source error"
 		}
@@ -425,7 +425,7 @@ validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> str
 			point = 1
 		}
 		sizes, sizes_ok := support.array_field(native, "allocation_sizes")
-		if !support.eq_string(native, "http_kind", "Allocation_Failed") ||
+		if !support.eq_string(native, "cause", "Out_Of_Memory") ||
 		   !support.eq_int(native, "allocation_hits", 1) {
 			return "allocation"
 		}
@@ -450,13 +450,13 @@ validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> str
 		}
 	}
 	if strings.has_prefix(mode, "coding-") {
-		if !support.eq_string(native, "http_kind", "Unsupported_Content_Encoding") ||
+		if !support.eq_string(native, "cause", "Unsupported_Content_Encoding") ||
 		   !support.is_false(native, "head_received") {
 			return "coding"
 		}
 	}
 	if mode == "redirect-cross-auth" {
-		if !support.eq_string(native, "http_kind", "Unsafe_Redirect") ||
+		if !support.eq_string(native, "cause", "Unsafe_Redirect") ||
 		   !support.eq_int(native, "status", 302) {
 			return "unsafe redirect"
 		}
@@ -470,7 +470,7 @@ validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> str
 		}
 	}
 	if mode == "gzip-decoded-limit" || mode == "gzip-amplification" {
-		if !support.eq_string(native, "http_kind", "Body_Oversized") ||
+		if !support.eq_string(native, "cause", "Body_Oversized") ||
 		   !support.eq_string(native, "phase", "Body_Limit") {
 			return "decoded limit"
 		}

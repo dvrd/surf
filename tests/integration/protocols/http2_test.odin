@@ -1,6 +1,7 @@
 package tests
 
 import "core:testing"
+import "shared:async"
 import "core:time"
 import "shared:surf"
 
@@ -10,7 +11,7 @@ REQUEST_EVENT :: "\"event\":\"request\""
 h2_client :: proc(
 	t: ^testing.T,
 	c: ^surf.Client,
-	roots: ^surf.Trust_Roots,
+	roots: ^async.Cert_Pool,
 	timeout: time.Duration,
 	limit := 0,
 ) -> bool {
@@ -88,8 +89,8 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 		{method = .GET, url = peer_url(peer, "/echo")},
 		{tls = {roots = roots}, timeout = 8 * time.Second},
 	)
-	testing.expect_value(t, once_error.kind, .None)
-	testing.expect_value(t, once.status, 200)
+	testing.expect(t, once_error.cause == nil)
+	testing.expect_value(t, once.status, .OK)
 	testing.expect_value(t, string(once.body), "/echo")
 	surf.response_destroy(&once)
 	testing.expect(t, peer_wait_count(peer, "\"alpn\":\"h2\"", 1, 5 * time.Second))
@@ -119,8 +120,8 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 		return
 	}
 
-	testing.expect_value(t, errors[0].kind, .None)
-	testing.expect_value(t, errors[1].kind, .None)
+	testing.expect(t, errors[0].cause == nil)
+	testing.expect(t, errors[1].cause == nil)
 	first, second: surf.Response
 	testing.expect_value(t, surf.client_take(&c, echo, &first).kind, .None)
 	testing.expect_value(t, surf.client_take(&c, blob, &second).kind, .None)
@@ -131,13 +132,13 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 	surf.client_release(&c, echo)
 	surf.client_release(&c, blob)
 	again, again_error := surf.client_execute(&c, {method = .GET, url = peer_url(peer, "/again")})
-	testing.expect_value(t, again_error.kind, .None)
+	testing.expect(t, again_error.cause == nil)
 	testing.expect_value(t, string(again.body), "/again")
 	surf.response_destroy(&again)
 	resets := peer_count(peer, "\"path\":\"/reset\"")
 	reset, reset_error := surf.client_execute(&c, {method = .GET, url = peer_url(peer, "/reset")})
 	surf.response_destroy(&reset)
-	testing.expect(t, reset_error.kind != .None)
+	testing.expect(t, reset_error.cause != nil)
 	testing.expect_value(t, reset_error.write_effect, .Unknown)
 	// INTERNAL_ERROR, the code the peer resets /reset with.
 	testing.expect_value(t, reset_error.peer_code, 2)
@@ -146,7 +147,7 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 		&c,
 		{method = .GET, url = peer_url(peer, "/after-reset")},
 	)
-	testing.expect_value(t, after_error.kind, .None)
+	testing.expect(t, after_error.cause == nil)
 	testing.expect_value(t, string(after.body), "/after-reset")
 	surf.response_destroy(&after)
 	testing.expect(t, peer_wait_count(peer, CONN_EVENT, conns + 1, 5 * time.Second))
@@ -183,7 +184,7 @@ http2_deadline_cancellation_and_body_limit_keep_their_phases :: proc(t: ^testing
 	)
 	elapsed := time.tick_since(started)
 	surf.response_destroy(&stalled)
-	testing.expect_value(t, stall_error.kind, .Deadline_Failed)
+	testing.expect(t, stall_error.phase == .Deadline)
 	testing.expect_value(t, stall_error.phase, .Deadline)
 	testing.expect_value(t, stall_error.write_effect, .Unknown)
 	testing.expect(t, elapsed < 4 * time.Second)
@@ -226,7 +227,7 @@ http2_deadline_cancellation_and_body_limit_keep_their_phases :: proc(t: ^testing
 		&capped,
 		{method = .GET, url = peer_url(peer, "/blob?n=2000")},
 	)
-	testing.expect_value(t, big_error.kind, .Body_Oversized)
+	testing.expect(t, surf.error_cause(big_error) == async.HTTP_Error.Body_Oversized)
 	testing.expect_value(t, big_error.phase, .Body_Limit)
 	testing.expect_value(t, len(big.body), 0)
 	surf.response_destroy(&big)
@@ -251,16 +252,16 @@ http2_untrusted_certificate_is_refused_before_any_request :: proc(t: ^testing.T)
 	}
 	defer peer_roots_free(wrong)
 
-	for roots in ([]^surf.Trust_Roots{wrong, nil}) {
+	for roots in ([]^async.Cert_Pool{wrong, nil}) {
 		response, error := surf.execute(
 			{method = .GET, url = peer_url(peer, "/echo")},
 			{tls = {roots = roots}, timeout = 3 * time.Second},
 		)
 		surf.response_destroy(&response)
-		testing.expect_value(t, error.kind, .TLS_Failed)
+		testing.expect(t, error.phase == .TLS)
 		testing.expect_value(t, error.phase, .TLS)
 		testing.expect_value(t, error.write_effect, .Not_Sent)
-		testing.expect(t, error.tls_error != nil)
+		testing.expect(t, surf.error_is_tls(surf.error_cause(error)))
 	}
 
 	testing.expect_value(t, peer_count(peer, REQUEST_EVENT), 0)
@@ -288,8 +289,8 @@ http2_peer_selecting_http1_is_spoken_over_http1 :: proc(t: ^testing.T) {
 		{method = .GET, url = peer_url(peer, "/plain")},
 		{tls = {roots = roots}, timeout = 8 * time.Second},
 	)
-	testing.expect_value(t, once_error.kind, .None)
-	testing.expect_value(t, once.status, 200)
+	testing.expect(t, once_error.cause == nil)
+	testing.expect_value(t, once.status, .OK)
 	testing.expect_value(t, string(once.body), "/plain")
 	surf.response_destroy(&once)
 	c: surf.Client
@@ -304,7 +305,7 @@ http2_peer_selecting_http1_is_spoken_over_http1 :: proc(t: ^testing.T) {
 
 	for _ in 0 ..< 2 {
 		response, error := surf.client_execute(&c, {method = .GET, url = peer_url(peer, "/plain")})
-		testing.expect_value(t, error.kind, .None)
+		testing.expect(t, error.cause == nil)
 		testing.expect_value(t, string(response.body), "/plain")
 		surf.response_destroy(&response)
 	}
@@ -335,8 +336,8 @@ http2_missing_alpn_stays_on_http1 :: proc(t: ^testing.T) {
 		{method = .GET, url = peer_url(peer, "/plain")},
 		{tls = {roots = roots}, timeout = 8 * time.Second},
 	)
-	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect(t, error.cause == nil)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect_value(t, string(response.body), "/plain")
 	surf.response_destroy(&response)
 	testing.expect(t, peer_wait_count(peer, "\"alpn\":\"\"", 1, 5 * time.Second))
@@ -371,7 +372,7 @@ http2_goaway_does_not_send_the_request :: proc(t: ^testing.T) {
 
 	response, error := surf.client_execute(&c, {method = .GET, url = peer_url(peer, "/echo")})
 	surf.response_destroy(&response)
-	testing.expectf(t, error.kind != .None, "%v", error)
+	testing.expectf(t, error.cause != nil, "%v", error)
 	testing.expectf(t, error.write_effect == .Not_Sent, "%v", error)
 	headers, ok := peer_wait_int(peer, "\"headers\":", 5 * time.Second)
 	testing.expect(t, ok)

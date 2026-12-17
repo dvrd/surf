@@ -36,7 +36,7 @@ Evidence :: struct {
 	ended, head_received, first_chunk_barrier, intermediate_hidden:     bool,
 	status:                                                             int,
 	wire_content_length:                                                i64,
-	error_kind, http_kind, phase, decoding, write_effect, source_io:    string,
+	error_kind, cause, phase, write_effect:    string,
 	transport:                                                          string,
 	source_created, source_accepted, source_rejected, source_released:  int,
 	source_accepted_bytes, upload_blocked_after_bytes, upload_stall_ns: u64,
@@ -73,7 +73,7 @@ Fixture :: struct {
 	track:           mem.Tracking_Allocator,
 	runtime:         ^async.Runtime,
 	client:          ^surf.Client,
-	roots:           surf.Trust_Roots,
+	roots:           async.Cert_Pool,
 	head:            surf.Stream_Head,
 	held:            [2]async.Owned_Chunk,
 	held_offset:     [2]u64,
@@ -239,7 +239,7 @@ arm_failure :: proc(f: ^Fixture, point: int) {
 	f.failure.armed = true
 }
 
-upload_chunk :: proc(f: ^Fixture, size: int, offset: int) -> surf.Body_Chunk {
+upload_chunk :: proc(f: ^Fixture, size: int, offset: int) -> async.Owned_Chunk {
 	bytes := make([]u8, max(size, 1), f.allocator)
 
 	for &value, index in bytes {
@@ -250,7 +250,7 @@ upload_chunk :: proc(f: ^Fixture, size: int, offset: int) -> surf.Body_Chunk {
 	assert(error == nil && bytes == nil)
 	f.evidence.source_created += 1
 
-	return surf.body_chunk_from(result)
+	return result
 }
 
 tracked_bytes :: proc(f: ^Fixture) -> i64 {
@@ -289,7 +289,8 @@ initialize :: proc(f: ^Fixture) {
 	if f.encrypted {
 		bytes, error := os.read_entire_file(fmt.tprintf("%s/root.pem", f.directory), f.allocator)
 		assert(error == nil)
-		assert(surf.trust_roots_parse(&f.roots, bytes, f.allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&f.roots, bytes, f.allocator)
+		assert(roots_added)
 		delete(bytes, f.allocator)
 	}
 
@@ -340,15 +341,12 @@ remember_error :: proc(f: ^Fixture, error: surf.Client_Error) {
 	}
 
 	f.evidence.error_kind = fmt.aprintf("%v", error.kind)
-	f.evidence.http_kind = fmt.aprintf("%v", error.http.kind)
+	f.evidence.cause = fmt.aprintf("%v", error.http.cause)
 	f.evidence.phase = fmt.aprintf("%v", error.http.phase)
-	f.evidence.decoding = fmt.aprintf("%v", error.http.decoding)
 	f.evidence.write_effect = fmt.aprintf("%v", error.http.write_effect)
-	f.evidence.source_io = fmt.aprintf("%v", error.http.source_io)
-	f.evidence.transport = fmt.aprintf("%v", error.http.transport)
 
 	if f.evidence.status == 0 {
-		f.evidence.status = error.http.status
+		f.evidence.status = int(error.http.status)
 	}
 }
 
@@ -505,14 +503,14 @@ reject_after_finish :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	assert(status == .Invalid || status == .Closed)
 	assert(error.kind == .None)
 	assert(
-		surf.body_chunk_valid(&rejected) &&
-		raw_data(rejected._owned.storage) == raw_data(before._owned.storage) &&
-		len(rejected._owned.storage) == len(before._owned.storage) &&
-		rejected._owned.release == before._owned.release,
+		async.owned_valid(&rejected) &&
+		raw_data(rejected.storage) == raw_data(before.storage) &&
+		len(rejected.storage) == len(before.storage) &&
+		rejected.release == before.release,
 	)
 	f.evidence.source_rejected += 1
 	f.evidence.occupied_preserved = true
-	surf.body_chunk_release(&rejected)
+	async.owned_destroy(&rejected)
 }
 
 produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
@@ -526,7 +524,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 
 	if f.mode == "upload-backing" {
 		assert(f.size == 3)
-		chunks: [3]surf.Body_Chunk
+		chunks: [3]async.Owned_Chunk
 
 		for &chunk, index in chunks {
 			chunk = upload_chunk(f, 1, index)
@@ -537,7 +535,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			assert(
 				status == .Accepted &&
 				error.kind == .None &&
-				!surf.body_chunk_valid(&chunks[index]),
+				!async.owned_valid(&chunks[index]),
 			)
 			f.evidence.source_accepted += 1
 			f.evidence.source_accepted_bytes += 1
@@ -545,7 +543,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 
 		// The runtime has not started, so nothing drained the queue.
 		status, error := surf.client_upload_submit(f.client, handle, &chunks[2])
-		assert(status == .Backpressure && error.kind == .None && surf.body_chunk_valid(&chunks[2]))
+		assert(status == .Backpressure && error.kind == .None && async.owned_valid(&chunks[2]))
 		f.evidence.source_rejected += 1
 		f.evidence.credit_preserved = true
 		assert(async.start(f.runtime) == nil)
@@ -563,7 +561,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 
 			assert(
 				status == .Backpressure &&
-				surf.body_chunk_valid(&chunks[2]) &&
+				async.owned_valid(&chunks[2]) &&
 				time.tick_since(started) < 5 * time.Second,
 			)
 			thread.yield()
@@ -584,7 +582,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	if f.mode == "upload-empty" {
 		empty := upload_chunk(f, 0, 0)
 		status, error := surf.client_upload_submit(f.client, handle, &empty)
-		assert(status == .Accepted && error.kind == .None && !surf.body_chunk_valid(&empty))
+		assert(status == .Accepted && error.kind == .None && !async.owned_valid(&empty))
 		f.evidence.source_accepted += 1
 	}
 
@@ -607,7 +605,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			status, error := surf.client_upload_submit(f.client, handle, &chunk)
 
 			if status == .Accepted {
-				assert(error.kind == .None && !surf.body_chunk_valid(&chunk))
+				assert(error.kind == .None && !async.owned_valid(&chunk))
 				f.evidence.source_accepted += 1
 				f.evidence.source_accepted_bytes += u64(length)
 				offset += length
@@ -615,11 +613,11 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 				break
 			}
 
-			assert(surf.body_chunk_valid(&chunk))
+			assert(async.owned_valid(&chunk))
 			f.evidence.source_rejected += 1
 
 			if status == .Closed {
-				surf.body_chunk_release(&chunk)
+				async.owned_destroy(&chunk)
 				return
 			}
 
@@ -646,7 +644,7 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 							surf.client_upload_finish(f.client, handle, .Unexpected_EOF).kind ==
 							.None,
 						)
-						surf.body_chunk_release(&chunk)
+						async.owned_destroy(&chunk)
 						return
 					}
 				}
@@ -707,7 +705,7 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			if error.kind == .None {
 				head_seen = true
 				f.evidence.head_received = true
-				f.evidence.status = f.head.response.status
+				f.evidence.status = int(f.head.response.status)
 				assert(f.head.response.body == nil)
 
 				if value, found := surf.response_header(&f.head.response, "Content-Length");
@@ -718,7 +716,7 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 				}
 
 				if strings.has_prefix(f.mode, "redirect") {
-					assert(f.head.response.status == 200)
+					assert(f.head.response.status == .OK)
 				}
 
 				if f.mode == "credit" {
@@ -741,11 +739,11 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			continue
 		}
 
-		chunk: surf.Body_Chunk
+		chunk: async.Owned_Chunk
 		state, error := surf.client_stream_next(f.client, handle, &chunk)
 
 		if error.kind != .None {
-			assert(!surf.body_chunk_valid(&chunk))
+			assert(!async.owned_valid(&chunk))
 			remember_error(f, error)
 			return
 		}
@@ -767,7 +765,7 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 
 		assert(
 			state == .Chunk &&
-			surf.body_chunk_valid(&chunk) &&
+			async.owned_valid(&chunk) &&
 			len(chunk.data) > 0 &&
 			len(chunk.data) <= CHUNK_BYTES,
 		)
@@ -786,11 +784,11 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			(f.mode == "timeout" || f.mode == "cancel" || f.mode == "fairness") && held < 2
 
 		if !keep {
-			surf.body_chunk_release(&chunk)
+			async.owned_destroy(&chunk)
 			continue
 		}
 
-		assert(owned.move(&f.held[held], &chunk._owned))
+		assert(owned.move(&f.held[held], &chunk))
 		f.held_offset[held] = offset
 		held += 1
 
@@ -839,7 +837,7 @@ fairness :: proc(f: ^Fixture, held: surf.Request_Handle) {
 		result, ready := surf.client_poll(f.client)
 
 		if ready {
-			assert(result.request == cheap && result.error.kind == .None)
+			assert(result.request == cheap && result.error.cause == nil)
 			break
 		}
 
@@ -850,7 +848,7 @@ fairness :: proc(f: ^Fixture, held: surf.Request_Handle) {
 	response: surf.Response
 	assert(
 		surf.client_take(f.client, cheap, &response).kind == .None &&
-		response.status == 200 &&
+		response.status == .OK &&
 		string(response.body) == "ok",
 	)
 	surf.response_destroy(&response)
@@ -875,12 +873,12 @@ completion :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			assert(result.request == handle)
 
 			if is_error(f.mode) {
-				assert(result.error.kind != .None)
+				assert(result.error.cause != nil)
 			} else {
-				assert(result.error.kind == .None)
+				assert(result.error.cause == nil)
 			}
 
-			if result.error.kind != .None && f.evidence.error_kind == "" {
+			if result.error.cause != nil && f.evidence.error_kind == "" {
 				remember_error(f, {kind = .Request_Error, http = result.error})
 			}
 
@@ -927,7 +925,7 @@ cleanup :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	mem.free(f.runtime, f.allocator)
 	f.client = nil
 	f.runtime = nil
-	surf.trust_roots_destroy(&f.roots)
+	async.cert_pool_destroy(&f.roots)
 
 	if strings.has_prefix(f.mode, "late") || f.mode == "gzip-crc-held" {
 		retained := tracked_bytes(f)
@@ -955,7 +953,7 @@ cleanup :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 		encoding, present := surf.response_header(&f.head.response, "Content-Encoding")
 		assert(present && encoding == "gzip")
 		surf.response_destroy(&f.head.response)
-	} else if f.head.response.status != 0 {
+	} else if f.head.response.status != {} {
 		assert(f.head.response.body == nil)
 
 		if strings.has_prefix(f.mode, "late") {
@@ -1002,7 +1000,7 @@ buffered :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	if f.mode == "buffered-short" {
 		assert(
 			error.kind == .Request_Error &&
-			response.status == 0 &&
+			response.status == {} &&
 			response.body == nil &&
 			response.headers == nil &&
 			response.body_storage == nil,
@@ -1015,7 +1013,7 @@ buffered :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	f.request_taken = true
 	f.head.response = response
 	f.evidence.head_received = true
-	f.evidence.status = response.status
+	f.evidence.status = int(response.status)
 	f.evidence.bytes = u64(len(response.body))
 	f.evidence.ended = true
 	sha2.update(&f.hash, response.body)
@@ -1053,15 +1051,13 @@ main :: proc() {
 
 	if f.evidence.error_kind != "" {
 		fmt.eprintf(
-			"stream outcome mode=%s bytes=%d kind=%s http=%s phase=%s decoding=%s status=%d transport=%s\n",
+			"stream outcome mode=%s bytes=%d kind=%s cause=%s phase=%s status=%d\n",
 			f.mode,
 			f.evidence.bytes,
 			f.evidence.error_kind,
-			f.evidence.http_kind,
+			f.evidence.cause,
 			f.evidence.phase,
-			f.evidence.decoding,
 			f.evidence.status,
-			f.evidence.transport,
 		)
 	}
 
@@ -1091,14 +1087,11 @@ main :: proc() {
 	defer delete(encoded)
 	fmt.println(string(encoded))
 
-	for text in ([7]string {
+	for text in ([4]string {
 			f.evidence.error_kind,
-			f.evidence.http_kind,
+			f.evidence.cause,
 			f.evidence.phase,
-			f.evidence.decoding,
 			f.evidence.write_effect,
-			f.evidence.source_io,
-			f.evidence.transport,
 		}) {
 		if text != "" {
 			delete(text)

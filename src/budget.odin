@@ -60,12 +60,12 @@ budget_begin :: proc(
 		ctx.binding, failure = budget_retain_allocator(backing)
 	} else if coverage == (async.Budget_Scope{}) {
 		ctx.binding, failure = budget_create_allocator(scope, backing)
-		if failure.kind == .None {
+		if failure.cause == nil {
 			allocator = async.budget_allocator(ctx.binding)
 		}
 	}
 
-	if failure.kind == .None && coverage != (async.Budget_Scope{}) {
+	if failure.cause == nil && coverage != (async.Budget_Scope{}) {
 		retained, error := async.budget_retain_scope(coverage)
 		if error != .None {
 			failure = budget_error(error)
@@ -74,7 +74,7 @@ budget_begin :: proc(
 		}
 	}
 
-	if failure.kind != .None {
+	if failure.cause != nil {
 		budget_cleanup(&ctx)
 		return {}, {}, failure
 	}
@@ -105,41 +105,15 @@ budget_allocator_error :: proc(error: async.Budget_Error) -> HTTP_Error {
 		return {}
 	}
 
-	switch cause in error {
-	case async.Budget_Scope_Error:
-		return budget_error(cause)
-	case async.Budget_Allocator_Error:
-		kind: HTTP_Error_Kind = .Allocation_Failed
-		if cause == .Invalid_Config || cause == .Invalid_Handle {
-			kind = .Invalid_Config
-		}
-
-		return {kind = kind, phase = .Admission, write_effect = .Not_Sent}
-	case mem.Allocator_Error:
-		return {
-			kind = .Allocation_Failed,
-			allocation = cause,
-			phase = .Admission,
-			write_effect = .Not_Sent,
-		}
+	if reason, is_scope := error.(async.Budget_Scope_Error); is_scope {
+		return budget_error(reason)
 	}
 
-	return {kind = .Allocation_Failed, phase = .Admission, write_effect = .Not_Sent}
+	return http_failure(async.budget_allocator_failure(error), .Admission, .Not_Sent)
 }
 
 budget_error :: proc(reason: async.Budget_Scope_Error) -> HTTP_Error {
-	kind: HTTP_Error_Kind = .Allocation_Failed
-
-	if reason == .Invalid_Config || reason == .Invalid_Handle || reason == .Foreign_Root {
-		kind = .Invalid_Config
-	}
-
-	return {
-		kind = kind,
-		budget = budget_failure(reason),
-		phase = .Admission,
-		write_effect = .Not_Sent,
-	}
+	return http_failure(reason, .Admission, .Not_Sent)
 }
 
 budget_cleanup :: proc(ctx: ^Budget_Context) {

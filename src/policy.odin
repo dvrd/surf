@@ -14,7 +14,7 @@ address_policy_check :: proc(
 		return {}
 	}
 	if len(addresses) == 0 || !config.address_policy(host, addresses, config.address_policy_data) {
-		return {kind = .Address_Rejected, phase = .Connect, write_effect = .Not_Sent}
+		return http_failure(.Policy_Refused, .Connect, .Not_Sent)
 	}
 	return {}
 }

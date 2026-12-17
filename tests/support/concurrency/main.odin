@@ -129,8 +129,8 @@ find :: proc(s: ^State, h: surf.Request_Handle) -> int {
 finish :: proc(s: ^State, id: int, response: ^surf.Response, error: surf.HTTP_Error) {
 	connection := 0
 
-	if error.kind == .None {
-		assert(response.status == 200 && string(response.body) == fmt.tprintf("%d", id))
+	if error.cause == nil {
+		assert(response.status == .OK && string(response.body) == fmt.tprintf("%d", id))
 
 		for field in response.headers {
 			if field.name == "X-Connection" {
@@ -142,7 +142,7 @@ finish :: proc(s: ^State, id: int, response: ^surf.Response, error: surf.HTTP_Er
 
 		assert(connection > 0)
 	} else {
-		assert(s.shutdown && error.kind == .IO_Failed && error.phase == .Cancellation)
+		assert(s.shutdown && surf.error_cause(error) == .Host_Cancelled && error.phase == .Cancellation)
 	}
 
 	sync.lock(&s.mu)
@@ -229,12 +229,13 @@ main :: proc() {
 	allocator := mem.tracking_allocator(&track)
 	scope, error := budget.create_root({bytes = 64 << 20, streams = 8, jobs = 8}, allocator)
 	assert(error == .None)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		pem, read_error := os.read_entire_file(fmt.tprintf("%s/root.pem", dir), allocator)
 		assert(read_error == nil)
-		assert(surf.trust_roots_parse(&roots, pem, allocator) == .None)
+		roots_added, _ := async.cert_pool_parse(&roots, pem, allocator)
+		assert(roots_added)
 		delete(pem, allocator)
 	}
 
@@ -358,7 +359,7 @@ main :: proc() {
 	}
 
 	assert(surf.client_quiescent(&s.client) && surf.client_destroy(&s.client).kind == .None)
-	surf.trust_roots_destroy(&roots)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == before)
 
 	if !s.shutdown {
@@ -392,14 +393,13 @@ main :: proc() {
 			fmt.print(",")
 		}; first = false; fmt.print("{")
 		fmt.printf(
-			"\"id\":%d,\"connection\":%d,\"kind\":\"%v\",\"phase\":\"%v\",\"effect\":\"%v\",\"status\":%d,\"transport\":\"%v\"}",
+			"\"id\":%d,\"connection\":%d,\"kind\":\"%v\",\"phase\":\"%v\",\"effect\":\"%v\",\"status\":%d}",
 			id,
 			item.connection,
-			item.error.kind,
+			item.error.cause,
 			item.error.phase,
 			item.error.write_effect,
 			item.error.status,
-			item.error.transport,
 		)
 	}
 

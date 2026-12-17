@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:time"
+import "shared:async"
 import "shared:surf"
 
 main :: proc() {
@@ -38,17 +39,17 @@ main :: proc() {
 	for sample in ([]struct {
 			path:   string,
 			phase:  surf.HTTP_Phase,
-			status: int,
+			status: async.HTTP_Status,
 			effect: surf.HTTP_Write_Effect,
 		} {
-			{"/native-reset", .Read, 0, .Unknown},
-			{"/native-large", .Body_Limit, 200, .Response_Received},
-			{"/native-malformed", .Protocol, 0, .Unknown},
-			{"/native-slow", .Deadline, 0, .Unknown},
+			{"/native-reset", .Read, .None, .Unknown},
+			{"/native-large", .Body_Limit, .OK, .Response_Received},
+			{"/native-malformed", .Protocol, .None, .Unknown},
+			{"/native-slow", .Deadline, .None, .Unknown},
 		}) {
 		url := fmt.aprintf("%s%s", http_url, sample.path)
 		response, error := surf.execute({method = .POST, url = url, body = []u8{'x'}}, config)
-		assert(error.kind != .None)
+		assert(error.cause != nil)
 		assert(error.phase == sample.phase)
 		assert(error.status == sample.status)
 		assert(error.write_effect == sample.effect)
@@ -67,7 +68,7 @@ main :: proc() {
 	surf.response_destroy(&redirect_response)
 	assert(
 		redirect_error.phase == .Read &&
-		redirect_error.status == 307 &&
+		redirect_error.status == .Temporary_Redirect &&
 		redirect_error.write_effect == .Unknown,
 	)
 
@@ -80,7 +81,7 @@ main :: proc() {
 	surf.response_destroy(&unsafe_response)
 	assert(
 		unsafe_error.phase == .Protocol &&
-		unsafe_error.status == 302 &&
+		unsafe_error.status == .Found &&
 		unsafe_error.write_effect == .Response_Received,
 	)
 
@@ -91,10 +92,11 @@ main :: proc() {
 		refused.write_effect == .Not_Sent,
 	)
 
-	pool := new(surf.Trust_Roots)
+	pool := new(async.Cert_Pool)
 	defer free(pool)
-	defer surf.trust_roots_destroy(pool)
-	assert(surf.trust_roots_load_file(pool, wrong_root) == .None)
+	defer async.cert_pool_destroy(pool)
+	roots_added, _ := async.cert_pool_load_file(pool, wrong_root)
+		assert(roots_added)
 
 	tls_config := surf.Config {
 		tls = {roots = pool},
@@ -103,7 +105,7 @@ main :: proc() {
 	tls_response, tls_error := surf.execute({method = .POST, url = tls_url}, tls_config)
 	surf.response_destroy(&tls_response)
 	assert(
-		tls_error.kind == .TLS_Failed &&
+		surf.error_is_tls(surf.error_cause(tls_error)) &&
 		tls_error.phase == .TLS &&
 		tls_error.write_effect == .Not_Sent,
 	)

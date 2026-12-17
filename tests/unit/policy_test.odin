@@ -9,8 +9,8 @@ address_policy_check_refuses_only_a_set_policy :: proc(t: ^testing.T) {
 		address = net.IP4_Address{8, 8, 8, 8},
 		port    = 443,
 	}
-	testing.expect_value(t, address_policy_check({}, "example.com", {public}).kind, .None)
-	testing.expect_value(t, address_policy_check({}, "example.com", {}).kind, .None)
+	testing.expect(t, address_policy_check({}, "example.com", {public}).cause == nil)
+	testing.expect(t, address_policy_check({}, "example.com", {}).cause == nil)
 
 	seen: struct {
 		host: string,
@@ -29,12 +29,12 @@ address_policy_check_refuses_only_a_set_policy :: proc(t: ^testing.T) {
 		address_policy      = allow,
 		address_policy_data = &seen,
 	}
-	testing.expect_value(t, address_policy_check(config, "example.com", {public}).kind, .None)
+	testing.expect(t, address_policy_check(config, "example.com", {public}).cause == nil)
 	testing.expect_value(t, seen.host, "example.com")
 	testing.expect_value(t, seen.n, 1)
 
 	empty := address_policy_check(config, "example.com", {})
-	testing.expect_value(t, empty.kind, .Address_Rejected)
+	testing.expect(t, error_cause(empty) == .Policy_Refused)
 	testing.expect_value(t, empty.phase, .Connect)
 	testing.expect_value(t, empty.write_effect, .Not_Sent)
 
@@ -42,7 +42,7 @@ address_policy_check_refuses_only_a_set_policy :: proc(t: ^testing.T) {
 		return false
 	}
 	config.address_policy = refuse
-	testing.expect_value(t, address_policy_check(config, "example.com", {public}).kind, .Address_Rejected)
+	testing.expect(t, error_cause(address_policy_check(config, "example.com", {public})) == .Policy_Refused)
 }
 
 @(test)

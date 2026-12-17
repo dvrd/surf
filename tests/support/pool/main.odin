@@ -8,7 +8,7 @@ import "core:strconv"
 import "core:sys/posix"
 import "core:thread"
 import "core:time"
-import runtime_async "shared:async"
+import "shared:async"
 import "shared:async/budget"
 import http "shared:async/http"
 import "shared:async/tls"
@@ -48,7 +48,7 @@ wait :: proc(c: ^surf.Client, h: surf.Request_Handle) -> surf.Completion {
 }
 submit :: proc(
 	c: ^surf.Client,
-	r: ^runtime_async.Runtime,
+	r: ^async.Runtime,
 	request: surf.Request,
 ) -> surf.Request_Handle {
 	h, error := surf.client_submit(c, request, time.tick_add(time.tick_now(), 3 * time.Second))
@@ -67,18 +67,20 @@ main :: proc() {
 	allocator := mem.tracking_allocator(&track)
 	scope, cause := budget.create_root({bytes = 32 << 20, streams = 2, jobs = 8}, allocator)
 	assert(cause == .None)
-	roots: surf.Trust_Roots
+	roots: async.Cert_Pool
 
 	if encrypted {
 		raw, error := os.read_entire_file(fmt.tprintf("%s/root.pem", dir), allocator)
 		assert(error == nil)
-		assert(surf.trust_roots_parse(&roots, raw, allocator) == .None); delete(raw, allocator)
+		roots_added, _ := async.cert_pool_parse(&roots, raw, allocator)
+		assert(roots_added)
+		delete(raw, allocator)
 	}
 
 	before := fd_count()
-	r: runtime_async.Runtime
+	r: async.Runtime
 	assert(
-		runtime_async.init(&r, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}) ==
+		async.init(&r, {workers = 1, task_capacity = 8, io_capacity = 16, allocator = allocator}) ==
 		nil,
 	)
 	c: surf.Client
@@ -123,7 +125,7 @@ main :: proc() {
 	}
 
 	assert(surf.client_init(&c, &r, config, allocator).kind == .None)
-	assert(runtime_async.start(&r) == nil)
+	assert(async.start(&r) == nil)
 	result := Mode_Result{}
 
 	if framing {
@@ -132,30 +134,30 @@ main :: proc() {
 			method:         surf.Method,
 			body:           string,
 			status:         int,
-			failure:        surf.HTTP_Error_Kind,
+			failure:        async.Error,
 			new_connection: bool,
 		}
 
 		cases := [19]Case {
-			{"/fixed", .GET, "ok", 200, .None, false},
-			{"/zero", .GET, "", 200, .None, false},
-			{"/head", .HEAD, "", 200, .None, false},
-			{"/204", .GET, "", 204, .None, false},
-			{"/304", .GET, "", 304, .None, false},
-			{"/chunked", .GET, "abc", 200, .None, false},
-			{"/interim", .GET, "ok", 200, .None, false},
-			{"/http10", .GET, "ok", 200, .None, false},
-			{"/post", .POST, "ok", 200, .None, false},
-			{"/close", .GET, "ok", 200, .None, false},
-			{"/http10-close", .GET, "ok", 200, .None, true},
-			{"/connection-close", .GET, "ok", 200, .None, true},
-			{"/eof", .GET, "ok", 200, .None, true},
-			{"/truncated", .GET, "", 0, .Unexpected_EOF, true},
-			{"/malformed", .GET, "", 0, .Conflicting_Framing, true},
-			{"/badchunk", .GET, "", 0, .Invalid_Chunk, true},
-			{"/101", .GET, "", 0, .Invalid_Status, true},
-			{"/surplus", .GET, "ok", 200, .None, true},
-			{"/last", .GET, "ok", 200, .None, true},
+			{"/fixed", .GET, "ok", 200, nil, false},
+			{"/zero", .GET, "", 200, nil, false},
+			{"/head", .HEAD, "", 200, nil, false},
+			{"/204", .GET, "", 204, nil, false},
+			{"/304", .GET, "", 304, nil, false},
+			{"/chunked", .GET, "abc", 200, nil, false},
+			{"/interim", .GET, "ok", 200, nil, false},
+			{"/http10", .GET, "ok", 200, nil, false},
+			{"/post", .POST, "ok", 200, nil, false},
+			{"/close", .GET, "ok", 200, nil, false},
+			{"/http10-close", .GET, "ok", 200, nil, true},
+			{"/connection-close", .GET, "ok", 200, nil, true},
+			{"/eof", .GET, "ok", 200, nil, true},
+			{"/truncated", .GET, "", 0, async.HTTP_Error.Unexpected_EOF, true},
+			{"/malformed", .GET, "", 0, async.HTTP_Error.Conflicting_Framing, true},
+			{"/badchunk", .GET, "", 0, async.HTTP_Error.Invalid_Chunk, true},
+			{"/101", .GET, "", 0, async.HTTP_Error.Invalid_Status, true},
+			{"/surplus", .GET, "ok", 200, nil, true},
+			{"/last", .GET, "ok", 200, nil, true},
 		}
 
 		previous, first_connection := 0, 0
@@ -173,21 +175,21 @@ main :: proc() {
 			h := submit(&c, &r, {method = item.method, url = url, body = body})
 			result := wait(&c, h)
 
-			if result.error.kind != item.failure {
+			if surf.error_cause(result.error) != item.failure {
 				fmt.eprintf(
 					"pool case %s got %v expected %v\n",
 					item.path,
-					result.error.kind,
+					surf.error_cause(result.error),
 					item.failure,
 				)
 			}
 
-			assert(result.error.kind == item.failure)
+			assert(surf.error_cause(result.error) == item.failure)
 
-			if item.failure == .None {
+			if item.failure == nil {
 				response: surf.Response
 				assert(surf.client_take(&c, h, &response).kind == .None)
-				assert(response.status == item.status && string(response.body) == item.body)
+				assert(int(response.status) == item.status && string(response.body) == item.body)
 				connection, ok := strconv.parse_int(field(&response, "X-Connection"))
 				assert(ok && connection > 0)
 
@@ -229,9 +231,9 @@ main :: proc() {
 	}
 
 	assert(surf.client_destroy(&c).kind == .None)
-	assert(runtime_async.wait_idle(&r) == nil)
-	assert(runtime_async.destroy(&r) == nil)
-	surf.trust_roots_destroy(&roots)
+	assert(async.wait_idle(&r) == nil)
+	assert(async.destroy(&r) == nil)
+	async.cert_pool_destroy(&roots)
 	assert(fd_count() == before)
 	usage, usage_error := budget.snapshot(scope)
 	assert(usage_error == .None && usage.used == (budget.Usage{}))
@@ -258,11 +260,11 @@ Mode_Result :: struct {
 	completed, failures, rejected, first, second, third: int,
 	timer_ns:                                            i64,
 }
-fetch :: proc(c: ^surf.Client, r: ^runtime_async.Runtime, url: string) -> (int, surf.HTTP_Error) {
+fetch :: proc(c: ^surf.Client, r: ^async.Runtime, url: string) -> (int, surf.HTTP_Error) {
 	h := submit(c, r, {method = .GET, url = url})
 	completion := wait(c, h)
 
-	if completion.error.kind != .None {
+	if completion.error.cause != nil {
 		assert(surf.client_release(c, h).kind == .None)
 		return 0, completion.error
 	}
@@ -270,7 +272,7 @@ fetch :: proc(c: ^surf.Client, r: ^runtime_async.Runtime, url: string) -> (int, 
 	response: surf.Response
 	assert(surf.client_take(c, h, &response).kind == .None)
 	assert(surf.client_release(c, h).kind == .None)
-	assert(response.status == 200 && string(response.body) == "ok")
+	assert(response.status == .OK && string(response.body) == "ok")
 	id, ok := strconv.parse_int(field(&response, "X-Connection"))
 	assert(ok && id > 0)
 	surf.response_destroy(&response)
@@ -279,7 +281,7 @@ fetch :: proc(c: ^surf.Client, r: ^runtime_async.Runtime, url: string) -> (int, 
 }
 run_mode :: proc(
 	c: ^surf.Client,
-	r: ^runtime_async.Runtime,
+	r: ^async.Runtime,
 	config: surf.Client_Config,
 	endpoint: net.Endpoint,
 	encrypted: bool,
@@ -291,7 +293,7 @@ run_mode :: proc(
 	host := "A.POOL.TEST" if mode == "host-alias" || mode == "wrong-host" else "127.0.0.1"
 	url_a := fmt.tprintf("%s://%s:%d/A", scheme, host, endpoint.port)
 	first, error := fetch(c, r, url_a)
-	assert(error.kind == .None)
+	assert(error.cause == nil)
 	result.first = first
 	result.completed = 1
 	if mode == "idle" {
@@ -304,7 +306,7 @@ run_mode :: proc(
 
 		result.timer_ns = i64(time.tick_since(start))
 		second, cause := fetch(c, r, fmt.tprintf("%s://127.0.0.1:%d/B", scheme, endpoint.port))
-		assert(cause.kind == .None && second != first)
+		assert(cause.cause == nil && second != first)
 		result.second = second
 		result.completed = 2
 		return result
@@ -323,9 +325,9 @@ run_mode :: proc(
 		}
 
 		second, cause := fetch(c, r, fmt.tprintf("%s://127.0.0.1:%d/B", scheme, endpoint.port))
-		assert(cause.kind == .None && second != first)
+		assert(cause.cause == nil && second != first)
 		third, success := fetch(c, r, fmt.tprintf("%s://127.0.0.1:%d/C", scheme, endpoint.port))
-		assert(success.kind == .None && third == second)
+		assert(success.cause == nil && third == second)
 		result.completed = 3
 		result.second = second
 		result.third = third
@@ -333,7 +335,7 @@ run_mode :: proc(
 	}
 	if mode == "keyupdate-inline" {
 		second, cause := fetch(c, r, fmt.tprintf("%s://127.0.0.1:%d/B", scheme, endpoint.port))
-		assert(cause.kind == .None && second == first)
+		assert(cause.cause == nil && second == first)
 		result.completed = 2
 		result.second = second
 		return result
@@ -343,13 +345,13 @@ run_mode :: proc(
 		second, cause := fetch(c, r, fmt.tprintf("%s://%s:%d/B", scheme, next, endpoint.port))
 
 		if mode == "host-alias" {
-			assert(cause.kind == .None && second != first)
+			assert(cause.cause == nil && second != first)
 		} else {
-			assert(cause.kind == .TLS_Failed); result.failures = 1
+			assert(cause.phase == .TLS); result.failures = 1
 		}
 
 		third, success := fetch(c, r, fmt.tprintf("%s://a.pool.test:%d/C", scheme, endpoint.port))
-		assert(success.kind == .None && third == first)
+		assert(success.cause == nil && third == first)
 		result.completed = 3
 		result.second = second
 		result.third = third
@@ -374,9 +376,9 @@ run_mode :: proc(
 			r,
 			fmt.tprintf("%s://127.0.0.1:%d/B", second_scheme, second_port),
 		)
-		assert(cause.kind == .None && second != first)
+		assert(cause.cause == nil && second != first)
 		third, success := fetch(c, r, fmt.tprintf("%s://127.0.0.1:%d/C", scheme, endpoint.port))
-		assert(success.kind == .None && third == first)
+		assert(success.cause == nil && third == first)
 		result.completed = 3
 		result.second = second
 		result.third = third
@@ -385,12 +387,14 @@ run_mode :: proc(
 	if mode == "clients" || mode == "trust" {
 		b: surf.Client
 		other := config
-		wrong: surf.Trust_Roots
+		wrong: async.Cert_Pool
 
 		if mode == "trust" {
 			raw, cause := os.read_entire_file(fmt.tprintf("%s/wrong.pem", dir), allocator)
 			assert(cause == nil)
-			assert(surf.trust_roots_parse(&wrong, raw, allocator) == .None); delete(raw, allocator)
+			roots_added, _ := async.cert_pool_parse(&wrong, raw, allocator)
+		assert(roots_added)
+		delete(raw, allocator)
 			other.http.tls.roots = &wrong
 		}
 
@@ -398,9 +402,9 @@ run_mode :: proc(
 		second, cause := fetch(&b, r, fmt.tprintf("%s://127.0.0.1:%d/B", scheme, endpoint.port))
 
 		if mode == "trust" {
-			assert(cause.kind == .TLS_Failed); result.failures = 1
+			assert(cause.phase == .TLS); result.failures = 1
 		} else {
-			assert(cause.kind == .None && second != first)
+			assert(cause.cause == nil && second != first)
 		}
 
 		result.second = second
@@ -416,9 +420,9 @@ run_mode :: proc(
 
 		assert(surf.client_destroy(&b).kind == .None)
 
-		surf.trust_roots_destroy(&wrong)
+		async.cert_pool_destroy(&wrong)
 		third, success := fetch(c, r, fmt.tprintf("%s://127.0.0.1:%d/C", scheme, endpoint.port))
-		assert(success.kind == .None && third == first)
+		assert(success.cause == nil && third == first)
 		result.completed += 1
 		result.third = third
 		return result

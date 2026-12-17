@@ -16,7 +16,7 @@ package surf
 //   it returns.
 //
 // The blocking calls (client_execute, client_execute_upload) wait on the
-// calling thread. They refuse to run on the client's own task.
+// calling thread. They refuse to run on a worker of the client's runtime.
 
 import "core:mem"
 import "core:net"
@@ -43,6 +43,8 @@ DNS_HOSTS_ENTRIES :: 8
 // Bounds a graceful close of an origin's connections.
 CLIENT_CLOSE_TIMEOUT :: 2 * time.Second
 CLIENT_READ_BYTES :: 16 << 10
+// Less room than this is not worth a read of its own.
+CLIENT_READ_IN_PLACE :: 4 << 10
 // Upload writes and response reads of one body per task turn, so one large
 // body cannot hold the client's lock and starve the other requests.
 CLIENT_BODY_STEP_LIMIT :: 64
@@ -114,13 +116,11 @@ Client_Error_Kind :: enum {
 	Error,
 }
 
-// kind .Error: the runtime refused; the causes it gave follow.
+// kind .Error: the runtime refused, for cause. kind .Request_Error: http says why.
 Client_Error :: struct {
-	kind:        Client_Error_Kind,
-	http:        HTTP_Error,
-	network:     net.Network_Error,
-	allocation:  mem.Allocator_Error,
-	system_code: i32,
+	kind:  Client_Error_Kind,
+	http:  HTTP_Error,
+	cause: async.Error,
 }
 
 Request_Stage :: enum {
@@ -200,7 +200,7 @@ client_init :: proc(
 		return {kind = .Invalid_Config}
 	}
 
-	if error := config_validate(config.http); error.kind != .None {
+	if error := config_validate(config.http); error.cause != nil {
 		return {kind = .Invalid_Config, http = error}
 	}
 
@@ -253,8 +253,8 @@ client_init :: proc(
 	}
 
 	if config.notify != {} {
-		retained, ok := async.signal_retain(config.notify)
-		if !ok {
+		retained, retain_error := async.signal_retain(config.notify)
+		if retain_error != nil {
 			client_state_free(s)
 			return {kind = .Invalid_Config}
 		}
@@ -268,8 +268,8 @@ client_init :: proc(
 		on_done   = client_task_done,
 	}
 
-	wake, created := async.signal_create(runtime, &s.task)
-	if !created {
+	wake, create_error := async.signal_create(runtime, &s.task)
+	if create_error != nil {
 		client_state_free(s)
 		return {kind = .Allocation_Failed}
 	}
@@ -483,6 +483,24 @@ client_runtime_free :: proc(r: ^async.Runtime, allocator: mem.Allocator) -> asyn
 	return {}
 }
 
+// Closes the pool this client made. False while the pool's keeper, a task of
+// its own on the same runtime, has not ended: call again on a later resume.
+client_pool_close :: proc(s: ^Client_State) -> bool {
+	if !s.own_h3 {
+		return true
+	}
+
+	if error := async.h3_pool_destroy(s.h3_pool); error != nil {
+		assert(error == .Task_Busy)
+		return false
+	}
+
+	free(s.h3_pool, s.allocator)
+	s.h3_pool, s.own_h3 = nil, false
+
+	return true
+}
+
 client_state_free :: proc(s: ^Client_State) {
 	if s == nil {
 		return
@@ -501,12 +519,10 @@ client_state_free :: proc(s: ^Client_State) {
 		websocket_free(s, &slot)
 	}
 
-	if s.own_h3 && s.h3_pool != nil {
-		// Every origin that used the pool is gone, so it has no users left.
-		destroyed := async.h3_pool_destroy(s.h3_pool)
-		assert(destroyed == nil)
-		free(s.h3_pool, s.allocator)
-	}
+	// The task closed its pool before it ended (client_pool_close). One left
+	// here never had a task run on it, so nothing can hold it.
+	closed := client_pool_close(s)
+	assert(closed)
 
 	if s.resolver_ready {
 		net.resolver_snapshot_destroy(&s.resolver)
@@ -578,7 +594,11 @@ client_task_resume :: proc(data: rawptr) -> async.Resume_Result {
 		async.signal_wake(s.notify)
 	}
 
-	return .Done if done else result
+	if !done {
+		return result
+	}
+
+	return .Done if client_pool_close(s) else .Yield
 }
 
 client_task_cancel :: proc(data: rawptr) -> async.Resume_Result {
@@ -597,26 +617,25 @@ client_task_cancel :: proc(data: rawptr) -> async.Resume_Result {
 
 	for &slot in s.slots {
 		if slot.phase == .Active {
-			request_fail(
-				s,
-				&slot,
-				{
-					kind = .IO_Failed,
-					phase = .Cancellation,
-					transport = net.Connection_Error.Cancelled,
-				},
-			)
+			request_fail(s, &slot, http_failure(.Host_Cancelled, .Cancellation))
 		}
 	}
 
 	done := websockets_cancel(s)
 
-	for o in s.origins {
-		if !o.done && async.client_cancel(&o.client) == .Done {
-			o.done = true
+	for i := 0; i < len(s.origins); {
+		o := s.origins[i]
+
+		if async.client_cancel(&o.client) == .Done {
+			async.client_destroy(&o.client)
+			origin_free(s, o)
+			ordered_remove(&s.origins, i)
+			continue
 		}
-		done = done && o.done
+
+		i += 1
 	}
+	done = done && len(s.origins) == 0
 
 	notify := s.notify_pending
 	s.notify_pending = false
@@ -628,7 +647,7 @@ client_task_cancel :: proc(data: rawptr) -> async.Resume_Result {
 		async.signal_wake(s.notify)
 	}
 
-	return .Done if done else .Yield
+	return .Done if done && client_pool_close(s) else .Yield
 }
 
 client_task_done :: proc(data: rawptr) {
@@ -669,10 +688,5 @@ client_task_done :: proc(data: rawptr) {
 }
 
 client_runtime_error :: proc(error: async.Runtime_Error) -> Client_Error {
-	return {
-		kind = .Error,
-		network = runtime_network(error),
-		allocation = runtime_allocation(error),
-		system_code = runtime_platform(error),
-	}
+	return {kind = .Error, cause = async.error_from_runtime(error)}
 }

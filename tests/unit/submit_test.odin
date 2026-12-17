@@ -1,5 +1,6 @@
 package surf
 
+import "core:mem"
 import "core:testing"
 import "core:time"
 import "shared:async"
@@ -27,56 +28,38 @@ request_validate_refuses_framing_and_bad_input_before_send :: proc(t: ^testing.T
 			{method = .POST, url = url, headers = headers, body = body},
 			{},
 		)
-		testing.expect_value(t, error.kind, .Reserved_Header)
+		testing.expect(t, error_cause(error) == async.HTTP_Error.Reserved_Header)
 		testing.expect_value(t, error.phase, .Configuration)
 		testing.expect_value(t, error.write_effect, .Not_Sent)
 	}
 
+	// surf opens no tunnel, and Other has no token to send. TRACE is sent.
+	for method in ([]Method{.CONNECT, .Other}) {
+		testing.expect(t, error_cause(request_validate(config, {method = method, url = url}, {})) == async.HTTP_Error.Invalid_Method)
+	}
+	testing.expect(t, request_validate(config, {method = .TRACE, url = url}, {}).cause == nil)
+	testing.expect(t, error_cause(request_validate(config, {method = .TRACE, url = url, body = body}, {})) == async.HTTP_Error.Invalid_Method)
+
 	bad := []Header{{name = "X-Test", value = "a\r\nb"}}
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .GET, url = url, headers = bad}, {}).kind,
-		.Invalid_Header,
-	)
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .GET, url = "ftp://x"}, {}).kind,
-		.Invalid_URL,
-	)
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .GET, url = "http://example.com/"}, {}).kind,
-		.Insecure_URL,
-	)
+	testing.expect(t, error_cause(request_validate(config, {method = .GET, url = url, headers = bad}, {})) == async.HTTP_Error.Invalid_Header)
+	testing.expect(t, error_cause(request_validate(config, {method = .GET, url = "ftp://x"}, {})) == async.HTTP_Error.Invalid_URL)
+	testing.expect(t, error_cause(request_validate(config, {method = .GET, url = "http://example.com/"}, {})) == async.HTTP_Error.Insecure_URL)
 	cleartext := Config {
 		allow_http = true,
 	}
-	testing.expect_value(
+	testing.expect(t, request_validate(cleartext, {method = .GET, url = "http://example.com/"}, {}).cause == nil)
+	testing.expect(t, request_validate({http3 = true}, {method = .GET, url = url}, {}).cause == nil)
+	testing.expect(
 		t,
-		request_validate(cleartext, {method = .GET, url = "http://example.com/"}, {}).kind,
-		.None,
-	)
-	testing.expect_value(
-		t,
-		request_validate({http3 = true}, {method = .GET, url = url}, {}).kind,
-		.None,
-	)
-	testing.expect_value(
-		t,
-		request_validate(
+		error_cause(request_validate(
 			{http3 = true, allow_http = true},
 			{method = .GET, url = "http://example.com/"},
 			{},
-		).kind,
-		.Insecure_URL,
+		)) == async.HTTP_Error.Insecure_URL,
 	)
 
 	trailers := []Header{{name = "X-Trace", value = "1"}}
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .GET, url = url, trailers = trailers}, {}).kind,
-		.Invalid_Trailer,
-	)
+	testing.expect(t, error_cause(request_validate(config, {method = .GET, url = url, trailers = trailers}, {})) == async.HTTP_Error.Invalid_Trailer)
 
 	for url in ([]string {
 			"ws://example.com/",
@@ -85,21 +68,13 @@ request_validate_refuses_framing_and_bad_input_before_send :: proc(t: ^testing.T
 			"WSS://example.com/chat",
 		}) {
 		refused := request_validate(config, {method = .GET, url = url}, {})
-		testing.expect_value(t, refused.kind, .Invalid_URL)
+		testing.expect(t, error_cause(refused) == async.HTTP_Error.Invalid_URL)
 		testing.expect_value(t, refused.phase, .Configuration)
 		testing.expect_value(t, refused.write_effect, .Not_Sent)
-		testing.expect_value(
-			t,
-			request_validate(cleartext, {method = .GET, url = url}, {}).kind,
-			.Invalid_URL,
-		)
+		testing.expect(t, error_cause(request_validate(cleartext, {method = .GET, url = url}, {})) == async.HTTP_Error.Invalid_URL)
 	}
 
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .GET, url = url, body = body}, {}).kind,
-		.Invalid_Method,
-	)
+	testing.expect(t, error_cause(request_validate(config, {method = .GET, url = url, body = body}, {})) == async.HTTP_Error.Invalid_Method)
 
 	upload := Submit_Options {
 		upload        = .Queue,
@@ -108,26 +83,14 @@ request_validate_refuses_framing_and_bad_input_before_send :: proc(t: ^testing.T
 	follow := Config {
 		max_redirects = 1,
 	}
-	testing.expect_value(
-		t,
-		request_validate(follow, {method = .PUT, url = url}, upload).kind,
-		.Invalid_Config,
-	)
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .PUT, url = url}, upload).kind,
-		.None,
-	)
+	testing.expect(t, error_cause(request_validate(follow, {method = .PUT, url = url}, upload)) == async.HTTP_Error.Invalid_Config)
+	testing.expect(t, request_validate(config, {method = .PUT, url = url}, upload).cause == nil)
 
 	allowed := []Header {
 		{name = "Authorization", value = "Bearer x"},
 		{name = "Content-Type", value = "a/b"},
 	}
-	testing.expect_value(
-		t,
-		request_validate(config, {method = .POST, url = url, headers = allowed, body = body}, {}).kind,
-		.None,
-	)
+	testing.expect(t, request_validate(config, {method = .POST, url = url, headers = allowed, body = body}, {}).cause == nil)
 }
 
 @(test)
@@ -154,12 +117,12 @@ client_calls_refuse_a_nil_client :: proc(t: ^testing.T) {
 @(test)
 execute_refuses_a_bad_config_before_a_runtime :: proc(t: ^testing.T) {
 	_, negative := execute({}, {timeout = -time.Second})
-	testing.expect_value(t, negative.kind, .Invalid_Config)
+	testing.expect(t, error_cause(negative) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, negative.phase, .Configuration)
 	testing.expect_value(t, negative.write_effect, .Not_Sent)
 
 	_, redirects := execute({}, {max_redirects = async.HTTP_MAX_REDIRECTS + 1})
-	testing.expect_value(t, redirects.kind, .Invalid_Config)
+	testing.expect(t, error_cause(redirects) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, redirects.phase, .Configuration)
 }
 
@@ -174,20 +137,20 @@ execute_upload_refuses_a_replayable_body :: proc(t: ^testing.T) {
 		content_length = 4,
 	}
 	_, followed := execute_upload(request, source, {max_redirects = 1})
-	testing.expect_value(t, followed.kind, .Invalid_Config)
+	testing.expect(t, error_cause(followed) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, followed.phase, .Configuration)
 	testing.expect_value(t, followed.write_effect, .Not_Sent)
 
 	source.content_length = -1
 	_, negative := execute_upload(request, source, {})
-	testing.expect_value(t, negative.kind, .Invalid_Config)
+	testing.expect(t, error_cause(negative) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, negative.write_effect, .Not_Sent)
 }
 
 @(test)
 execute_reports_a_url_the_parser_refuses :: proc(t: ^testing.T) {
 	_, error := execute({method = .GET, url = "ftp://example.com/"}, {})
-	testing.expect_value(t, error.kind, .Invalid_URL)
+	testing.expect(t, error_cause(error) == async.HTTP_Error.Invalid_URL)
 	testing.expect_value(t, error.phase, .Configuration)
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 }
@@ -196,31 +159,31 @@ execute_reports_a_url_the_parser_refuses :: proc(t: ^testing.T) {
 client_error_http_passes_an_http_cause_through :: proc(t: ^testing.T) {
 	passed := client_error_http({
 		kind = .Allocation_Failed,
-		http = {kind = .Invalid_URL, phase = .Read},
+		http = http_failure(async.HTTP_Error.Invalid_URL, .Read),
 	})
-	testing.expect_value(t, passed.kind, .Invalid_URL)
+	testing.expect(t, error_cause(passed) == async.HTTP_Error.Invalid_URL)
 	testing.expect_value(t, passed.phase, .Read)
 
 	allocation := client_error_http({kind = .Allocation_Failed})
-	testing.expect_value(t, allocation.kind, .Allocation_Failed)
+	testing.expect(t, error_cause(allocation) == mem.Allocator_Error.Out_Of_Memory)
 	testing.expect_value(t, allocation.phase, .Admission)
 	testing.expect_value(t, allocation.write_effect, .Not_Sent)
 
 	closed := client_error_http({kind = .Closed})
-	testing.expect_value(t, closed.kind, .IO_Failed)
+	testing.expect(t, error_cause(closed) == .Handle_Closed)
 	testing.expect_value(t, closed.phase, .Cancellation)
 	testing.expect_value(t, closed.write_effect, .Not_Sent)
 
 	capacity := client_error_http({kind = .Capacity})
-	testing.expect_value(t, capacity.kind, .IO_Failed)
+	testing.expect(t, error_cause(capacity) == async.General_Error.Capacity)
 	testing.expect_value(t, capacity.phase, .Admission)
 	testing.expect_value(t, capacity.write_effect, .Not_Sent)
 
 	other := client_error_http({kind = .Invalid_Handle})
-	testing.expect_value(t, other.kind, .Invalid_Config)
+	testing.expect(t, error_cause(other) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, other.phase, .Configuration)
 	testing.expect_value(t, other.write_effect, .Not_Sent)
 
 	none := client_error_http({})
-	testing.expect_value(t, none.kind, .Invalid_Config)
+	testing.expect(t, error_cause(none) == async.HTTP_Error.Invalid_Config)
 }

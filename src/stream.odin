@@ -93,8 +93,7 @@ client_stream_take_head :: proc(
 	}
 
 	destination.response = {
-		status         = slot.response.status,
-		headers        = slot.response.headers,
+		http           = {status = slot.response.status, headers = slot.response.headers},
 		header_storage = slot.response.header_storage,
 		allocator      = slot.response.allocator,
 	}
@@ -109,7 +108,7 @@ client_stream_take_head :: proc(
 client_stream_next :: proc(
 	c: ^Client,
 	handle: Request_Handle,
-	destination: ^Body_Chunk,
+	destination: ^async.Owned_Chunk,
 ) -> (
 	Stream_Read_Status,
 	Client_Error,
@@ -125,7 +124,7 @@ client_stream_next :: proc(
 	}
 
 	if len(slot.chunks) > 0 {
-		destination^ = body_chunk_from(slot.chunks[0])
+		destination^ = slot.chunks[0]
 		ordered_remove(&slot.chunks, 0)
 		sync.unlock(&s.mu)
 		async.signal_wake(s.wake)
@@ -138,7 +137,7 @@ client_stream_next :: proc(
 		return .Pending, {}
 	}
 
-	if slot.error.kind != .None {
+	if slot.error.cause != nil {
 		return .Pending, {kind = .Request_Error, http = slot.error}
 	}
 
@@ -149,7 +148,7 @@ client_stream_next :: proc(
 client_upload_submit :: proc(
 	c: ^Client,
 	handle: Request_Handle,
-	source: ^Body_Chunk,
+	source: ^async.Owned_Chunk,
 ) -> (
 	Upload_Submit_Status,
 	Client_Error,
@@ -175,7 +174,7 @@ client_upload_submit :: proc(
 	}
 
 	assert(len(slot.queue) < cap(slot.queue))
-	append(&slot.queue, source._owned)
+	append(&slot.queue, source^)
 	source^ = {}
 	sync.unlock(&s.mu)
 	async.signal_wake(s.wake)
@@ -231,7 +230,7 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		if error == nil {
 			slot.received += u64(n)
 			if slot.received > limit {
-				request_fail(s, slot, {kind = .Body_Oversized, phase = .Body_Limit})
+				request_fail(s, slot, http_failure(async.HTTP_Error.Body_Oversized, .Body_Limit))
 				return false
 			}
 
@@ -250,12 +249,7 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 			}
 
 			if copied != nil {
-				copied_error := body_chunk_error(copied)
-				request_fail(
-					s,
-					slot,
-					{kind = .Allocation_Failed, allocation = copied_error.allocation, phase = .Read},
-				)
+				request_fail(s, slot, http_failure(owned_cause(copied), .Read))
 				return false
 			}
 
@@ -275,7 +269,7 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 
 	// Paused while the caller drains its chunks; the deadline still holds.
 	if async.sleep_until_earlier(s.runtime, slot.deadline) == nil {
-		request_fail(s, slot, {kind = .Deadline_Failed, phase = .Deadline})
+		request_fail(s, slot, http_failure(.Deadline_Exceeded, .Deadline))
 	}
 
 	return false

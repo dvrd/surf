@@ -209,7 +209,7 @@ redirect_verify :: proc(mode: string, encrypted: bool, native, peer: json.Value)
 		if expected < 1 || expected > 3 {
 			return "cutoff count"
 		}
-		if !support.eq_string(native, "error", "Deadline_Failed") ||
+		if !support.eq_string(native, "error", "Deadline_Exceeded") ||
 		   !support.eq_string(native, "phase", "Deadline") ||
 		   !support.eq_int(native, "status", 302) {
 			return "cutoff"

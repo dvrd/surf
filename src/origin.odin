@@ -18,8 +18,6 @@ Origin :: struct {
 	port:      int,
 	secure:    bool,
 	decode:    bit_set[async.Coding],
-	// The last policy answer for this origin, not a sticky refusal.
-	refused:   bool,
 	// Exchanges on this origin.
 	active:    int,
 	idle_at:   async.Deadline,
@@ -63,22 +61,13 @@ origin_get :: proc(
 	}
 
 	if len(u.host) > len(Origin{}.host_buf) {
-		error = {
-			kind         = .Invalid_URL,
-			phase        = .Configuration,
-			write_effect = .Not_Sent,
-		}
+		error = http_failure(async.HTTP_Error.Invalid_URL, .Configuration, .Not_Sent)
 		return
 	}
 
 	o, allocation := new(Origin, s.allocator)
 	if allocation != nil {
-		return nil, false, {
-			kind = .Allocation_Failed,
-			allocation = allocation,
-			phase = .Admission,
-			write_effect = .Not_Sent,
-		}
+		return nil, false, http_failure(allocation, .Admission, .Not_Sent)
 	}
 
 	o.s = s
@@ -94,39 +83,25 @@ origin_get :: proc(
 		)
 		if e != nil {
 			free(o, s.allocator)
-			return nil, false, {
-				kind = .Allocation_Failed,
-				allocation = e,
-				phase = .Admission,
-				write_effect = .Not_Sent,
-			}
+			return nil, false, http_failure(e, .Admission, .Not_Sent)
 		}
 		o.dial_host = literal
 	}
 
 	if o.dial_host == o.host && host_needs_dns(o.host) && len(client_name_servers(s)) == 0 {
 		free(o, s.allocator)
-		return nil, false, {kind = .Dial_Failed, phase = .DNS, write_effect = .Not_Sent}
+		return nil, false, http_failure(net.Resolve_Error.Unable_To_Resolve, .DNS, .Not_Sent)
 	}
 
 	if begun := async.client_begin(&o.client, &s.task, origin_config(s, o)); begun != nil {
 		origin_free(s, o)
-		return nil, false, {
-			kind = .Invalid_Config,
-			phase = .Configuration,
-			write_effect = .Not_Sent,
-		}
+		return nil, false, http_failure(begun, .Configuration, .Not_Sent)
 	}
 
 	if _, e := append(&s.origins, o); e != nil {
 		async.client_destroy(&o.client)
 		origin_free(s, o)
-		return nil, false, {
-			kind = .Allocation_Failed,
-			allocation = e,
-			phase = .Admission,
-			write_effect = .Not_Sent,
-		}
+		return nil, false, http_failure(e, .Admission, .Not_Sent)
 	}
 
 	return o, false, {}
@@ -154,7 +129,7 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 	config := async.Client_Config {
 		dial = {host = o.dial_host, port = o.port, nameservers = servers},
 		dial_timeout = setup,
-		protocols = {.HTTP1, .H2},
+		protocols = {.HTTP1, .HTTP2},
 		max_connections = s.capacities.connections_per_origin,
 		max_queued = s.capacities.requests,
 		body_idle_timeout = body_idle,
@@ -172,22 +147,22 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 
 	if s.config.address_policy != nil {
 		config.dial.address_policy = origin_policy
-		config.dial.policy_user = o
+		config.dial.address_policy_user = o
 	}
 
 	if o.secure {
-		cache := client_session_cache(s)
+		cache := s.config.tls.session_cache
 		config.dial.tls = async.Dial_TLS {
-			server_name           = origin_sni(o),
-			root_cas              = client_roots(s),
-			certificates          = client_credentials(s),
-			client_session_cache  = cache,
-			remember_tickets      = cache != nil,
+			server_name          = origin_sni(o),
+			root_cas             = s.config.tls.roots,
+			certificates         = s.config.tls.certificates,
+			client_session_cache = cache,
+			remember_tickets     = cache != nil,
 		}
 
 		if origin_h3(s, o) {
 			if pool := client_h3_pool(s); pool != nil {
-				config.protocols += {.H3}
+				config.protocols += {.HTTP3}
 				config.h3_pool = pool
 			}
 		}
@@ -275,7 +250,7 @@ client_h3_pool :: proc(s: ^Client_State) -> ^async.H3_Pool {
 	}
 
 	if s.config.http3_pool != nil {
-		s.h3_pool = &s.config.http3_pool._pool
+		s.h3_pool = s.config.http3_pool
 		return s.h3_pool
 	}
 
@@ -285,15 +260,12 @@ client_h3_pool :: proc(s: ^Client_State) -> ^async.H3_Pool {
 	}
 
 	config := async.H3_Pool_Config {
-		qpack                   = http3_qpack(s.config.http3_qpack),
-		ecn                     = s.config.http3_ecn,
-		max_response_body_bytes = async.HTTP_MAX_BODY_SIZE,
-		// The exchange deadline bounds a quiet body. Zero would add 30s.
-		body_idle_timeout       = async.CLIENT_BODY_IDLE_OFF,
-		allocator               = s.allocator,
+		qpack     = s.config.http3_qpack,
+		ecn       = s.config.http3_ecn,
+		allocator = s.allocator,
 	}
 
-	if error := async.h3_pool_init(pool, config); error != nil {
+	if error := http3_pool_init(pool, config); error != nil {
 		free(pool, s.allocator)
 		return nil
 	}
@@ -308,11 +280,11 @@ client_h3_pool :: proc(s: ^Client_State) -> ^async.H3_Pool {
 origin_policy :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> bool {
 	o := cast(^Origin)user
 	config := o.s.config
-	allowed :=
-		len(addresses) > 0 && config.address_policy(o.host, addresses, config.address_policy_data)
 
-	o.refused = !allowed
-	return allowed
+	return(
+		len(addresses) > 0 &&
+		config.address_policy(o.host, addresses, config.address_policy_data) \
+	)
 }
 
 origin_close :: proc(s: ^Client_State, o: ^Origin) {
@@ -382,33 +354,4 @@ sni_lower :: proc(buffer: []u8, host: string) -> string {
 	}
 
 	return string(buffer[:len(host)])
-}
-
-// Nil asks async's dial for the platform anchors, which it loads once per
-// process.
-client_roots :: proc(s: ^Client_State) -> ^async.Cert_Pool {
-	if s.config.tls.roots != nil {
-		return &s.config.tls.roots._pool
-	}
-
-	return nil
-}
-
-// The slice borrows Client_Credentials._presented, which the caller keeps for
-// the life of every Client that dials with it.
-client_credentials :: proc(s: ^Client_State) -> []^async.Certificate {
-	credentials := s.config.tls.client_credentials
-	if credentials == nil || credentials._certificate == nil {
-		return nil
-	}
-
-	return credentials._presented[:]
-}
-
-client_session_cache :: proc(s: ^Client_State) -> ^async.Session_Cache {
-	if s.config.tls.session_cache == nil {
-		return nil
-	}
-
-	return &s.config.tls.session_cache._cache
 }

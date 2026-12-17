@@ -1,10 +1,12 @@
 package main
 
 import "core:fmt"
+import "core:io"
 import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "shared:async"
 import "shared:surf"
 
 perform :: proc(
@@ -30,12 +32,12 @@ perform :: proc(
 		config,
 	)
 	if path == "/short" {
-		assert(error.kind == .IO_Failed && error.source_io == .Unexpected_EOF)
+		assert(error.cause == io.Error.Unexpected_EOF)
 		assert(error.phase == .Write && error.write_effect == .Unknown)
 	} else if path == "/stall" {
 		assert(error.phase == .Deadline && error.write_effect == .Unknown)
 	} else {
-		assert(error.kind == .None && response.status == expected_status)
+		assert(error.cause == nil && int(response.status) == expected_status)
 		assert(string(response.body) == "ok")
 	}
 	surf.response_destroy(&response)
@@ -85,10 +87,11 @@ main :: proc() {
 	stall := plain
 	stall.timeout = 100 * time.Millisecond
 	perform(http_url, "/stall", file_path, large, .PUT, stall)
-	pool := new(surf.Trust_Roots)
+	pool := new(async.Cert_Pool)
 	defer free(pool)
-	defer surf.trust_roots_destroy(pool)
-	assert(surf.trust_roots_load_file(pool, root_path) == .None)
+	defer async.cert_pool_destroy(pool)
+	roots_added, _ := async.cert_pool_load_file(pool, root_path)
+		assert(roots_added)
 	secure := surf.Config {
 		tls = {roots = pool},
 		max_body_size = 8,

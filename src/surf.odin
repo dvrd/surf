@@ -1,35 +1,23 @@
 package surf
 
-import "core:io"
 import "core:mem"
 import "core:net"
 import "core:strings"
 import "core:time"
 import "shared:async"
 
+// cause is nil when nothing failed. error_cause gives async's part of it.
 HTTP_Error :: struct {
-	kind:          HTTP_Error_Kind,
-	transport:     net.Network_Error,
-	network:       net.Network_Error,
-	tls_error:     TLS_Failure,
-	allocation:    mem.Allocator_Error,
-	phase:         HTTP_Phase,
-	write_effect:  HTTP_Write_Effect,
+	cause:        Error,
+	phase:        HTTP_Phase,
+	write_effect: HTTP_Write_Effect,
 	// Last validated HTTP status, including failures while reading its body.
-	status:        int,
-	// Numeric external-provider code only; native paths leave it zero.
-	provider_code: int,
+	status:       async.HTTP_Status,
 	// The code the server reset the request with: the RST_STREAM or GOAWAY
 	// code over HTTP/2, the application error code over HTTP/3. Zero also
 	// when the server did not reset it, so zero alone does not tell NO_ERROR
 	// from no reset.
-	peer_code:     u64,
-	// Source-stream failure during a request upload; no path/body is retained.
-	source_io:     io.Error,
-	// Exact scope admission cause; allocator-enforced byte failures retain the
-	// standard Allocation_Failed kind without guessing a concurrent cause.
-	budget:        Budget_Failure,
-	decoding:      Decode_Failure,
+	peer_code:    u64,
 }
 
 // Return false to refuse every address. user is Config.address_policy_data.
@@ -38,9 +26,11 @@ Address_Policy :: proc(host: string, addresses: []net.Endpoint, user: rawptr) ->
 // Everything is borrowed for as long as a request or Client uses the Config.
 TLS_Config :: struct {
 	// Nil trusts the platform's roots.
-	roots:              ^Trust_Roots,
-	client_credentials: ^Client_Credentials,
-	session_cache:      ^TLS_Session_Cache,
+	roots:         ^async.Cert_Pool,
+	// The client's certificates, for a server that asks for one.
+	certificates:  []^async.Certificate,
+	// Nil resumes no session. The zero value of a cache is ready to use.
+	session_cache: ^async.Session_Cache,
 }
 
 Config :: struct {
@@ -87,24 +77,23 @@ Config :: struct {
 	// Explicit HTTP/3. Default off. Cleartext is refused. A GET or HEAD without a
 	// body falls back to TCP once when nothing reached the wire.
 	http3:               bool,
-	http3_qpack:         HTTP3_Qpack,
+	http3_qpack:         async.H3_Qpack_Config,
 	http3_ecn:           bool,
 	// Written only after an authenticated TLS response. Nil disables discovery.
 	// An advertisement for the origin's own port turns HTTP/3 on for it.
 	alt_svc:             ^Alt_Svc_Cache,
 	// Nil gives each Client its own pool. Borrowed; must outlive every Client
-	// that uses it.
-	http3_pool:          ^HTTP3_Pool,
+	// that uses it. http3_pool_init readies one.
+	http3_pool:          ^async.H3_Pool,
 }
 
 // Owns header strings/body. Do not copy and destroy twice. Destroy on success;
 // errors return an empty response. Content-Encoding is not decompressed.
 Response :: struct {
-	trailers:         []Header,
+	// The status, headers, trailers and body, as async's shared type: pass
+	// response.http where an async.HTTP_Response is taken.
+	using http:       async.HTTP_Response,
 	trailer_storage:  []u8,
-	status:           int,
-	headers:          []Header,
-	body:             []u8,
 	allocator:        mem.Allocator,
 	header_storage:   []u8,
 	body_storage:     [dynamic]u8,
@@ -169,7 +158,7 @@ config_validate :: proc(c: Config) -> HTTP_Error {
 	   c.max_connection_duration < 0 ||
 	   c.http3_qpack.blocked_streams < 0 ||
 	   len(c.resolver.name_servers) > DNS_MAX_NAME_SERVERS {
-		return {kind = .Invalid_Config, phase = .Configuration, write_effect = .Not_Sent}
+		return http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 	}
 
 	return {}
@@ -196,28 +185,28 @@ http_protocol_error :: proc(error: async.HTTP_Error) -> HTTP_Error {
 		return {}
 	}
 
-	return {kind = http_error_kind(error), phase = .Protocol}
+	return http_failure(error, .Protocol)
 }
 
 // Moves the response's complete body allocation into a separately releasable
 // owner. Headers remain with response; response_destroy stays safe afterward.
 // The allocator backing body_storage must survive until the chunk is released.
 // Borrowed/manually constructed bodies are rejected without changing response.
-response_take_body :: proc(response: ^Response) -> (Body_Chunk, Body_Chunk_Error) {
+response_take_body :: proc(response: ^Response) -> (async.Owned_Chunk, async.Owned_Chunk_Error) {
 	if response == nil ||
 	   len(response.body) != len(response.body_storage) ||
 	   raw_data(response.body) != raw_data(response.body_storage) {
-		return {}, {kind = .Invalid_Input}
+		return {}, async.Owned_Error.Invalid_Input
 	}
 
 	owned, error := async.owned_take_dynamic(&response.body_storage)
 	if error != nil {
-		return {}, body_chunk_error(error)
+		return {}, error
 	}
 
 	response.body = nil
 
-	return body_chunk_from(owned), {}
+	return owned, nil
 }
 
 // Host, Connection, Content-Length, Transfer-Encoding, Accept-Encoding,

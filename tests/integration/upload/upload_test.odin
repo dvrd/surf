@@ -139,8 +139,8 @@ upload_streams_fixed_chunks_from_the_source :: proc(t: ^testing.T) {
 		UPLOAD_CONFIG,
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .None)
-	testing.expect_value(t, response.status, 200)
+	testing.expect(t, error.cause == nil)
+	testing.expect_value(t, response.status, .OK)
 	testing.expect(t, producer.largest_request <= surf.UPLOAD_BUFFER_SIZE)
 	testing.expect_value(t, producer.reads, 3)
 	testing.expect_value(t, producer.closes, 0)
@@ -178,7 +178,7 @@ upload_leaves_excess_source_bytes_unread_and_never_probes_eof :: proc(t: ^testin
 		UPLOAD_CONFIG,
 	)
 	defer surf.response_destroy(&response)
-	testing.expect_value(t, error.kind, .None)
+	testing.expect(t, error.cause == nil)
 	testing.expect_value(t, producer.at, 3)
 	testing.expect_value(t, producer.reads, 1)
 	testing.expect(
@@ -198,7 +198,7 @@ upload_leaves_excess_source_bytes_unread_and_never_probes_eof :: proc(t: ^testin
 		UPLOAD_CONFIG,
 	)
 	defer surf.response_destroy(&empty_response)
-	testing.expect_value(t, empty_error.kind, .None)
+	testing.expect(t, empty_error.cause == nil)
 	testing.expect_value(t, zero.reads, 0)
 	testing.expect_value(t, loopback.server_requests(&peer.server), 2)
 }
@@ -239,29 +239,30 @@ upload_short_invalid_and_failed_sources_fail_the_write :: proc(t: ^testing.T) {
 			UPLOAD_CONFIG,
 		)
 		surf.response_destroy(&response)
-		testing.expectf(t, error.kind == .IO_Failed, "%v: kind %v", sample, error.kind)
+		source_io, is_source := error.cause.(io.Error)
+		testing.expectf(t, is_source, "%v: cause %v", sample, error.cause)
 		testing.expectf(t, error.phase == .Write, "%v: phase %v", sample, error.phase)
 		// .None in a sample: any source error will do.
 		if sample.source_io == .None {
 			testing.expectf(
 				t,
-				error.source_io != .None,
+				source_io != .None,
 				"%v: source_io %v",
 				sample,
-				error.source_io,
+				source_io,
 			)
 		} else {
 			testing.expectf(
 				t,
-				error.source_io == sample.source_io,
+				source_io == sample.source_io,
 				"%v: source_io %v",
 				sample,
-				error.source_io,
+				source_io,
 			)
 		}
 
 		testing.expect(t, error.write_effect != .Response_Received)
-		testing.expect_value(t, error.status, 0)
+		testing.expect_value(t, error.status, .None)
 		testing.expect_value(t, producer.closes, 0)
 		testing.expect_value(t, loopback.server_requests(&peer.server), 0)
 
@@ -302,30 +303,30 @@ upload_validation_and_redirect_rejection_happen_before_io :: proc(t: ^testing.T)
 		source_for(&producer, 1),
 		redirecting,
 	)
-	testing.expect_value(t, redirected.kind, .Invalid_Config)
+	testing.expect(t, surf.error_cause(redirected) == async.HTTP_Error.Invalid_Config)
 	testing.expect_value(t, redirected.write_effect, .Not_Sent)
 	_, negative := surf.execute_upload(
 		{method = .POST, url = url},
 		source_for(&producer, -1),
 		UPLOAD_CONFIG,
 	)
-	testing.expect_value(t, negative.kind, .Invalid_Config)
+	testing.expect(t, surf.error_cause(negative) == async.HTTP_Error.Invalid_Config)
 	_, missing := surf.execute_upload(
 		{method = .POST, url = url},
 		{content_length = 1},
 		UPLOAD_CONFIG,
 	)
-	testing.expect_value(t, missing.kind, .Invalid_Config)
+	testing.expect(t, surf.error_cause(missing) == async.HTTP_Error.Invalid_Config)
 	_, head := surf.execute_upload(
 		{method = .HEAD, url = url},
 		source_for(&producer, 1),
 		UPLOAD_CONFIG,
 	)
-	testing.expect_value(t, head.kind, .Invalid_Method)
+	testing.expect(t, surf.error_cause(head) == async.HTTP_Error.Invalid_Method)
 	h3 := UPLOAD_CONFIG
 	h3.http3 = true
 	_, cleartext := surf.execute_upload({method = .POST, url = url}, source_for(&producer, 1), h3)
-	testing.expect_value(t, cleartext.kind, .Insecure_URL)
+	testing.expect(t, surf.error_cause(cleartext) == async.HTTP_Error.Insecure_URL)
 	testing.expect_value(t, cleartext.write_effect, .Not_Sent)
 	testing.expect_value(t, producer.reads, 0)
 	testing.expect_value(t, loopback.server_accepts(&peer.server), 0)
@@ -422,8 +423,8 @@ upload_wait :: proc(
 }
 
 upload_push :: proc(t: ^testing.T, c: ^surf.Client, handle: surf.Request_Handle, data: []u8) {
-	chunk, copied := surf.body_chunk_copy(data, len(data))
-	assert(copied.kind == .None)
+	chunk, copied := async.owned_copy_bounded(data, len(data))
+	assert(copied == nil)
 	status, pushed := surf.client_upload_submit(c, handle, &chunk)
 	testing.expect_value(t, pushed.kind, .None)
 	testing.expect_value(t, status, surf.Upload_Submit_Status.Accepted)
@@ -460,8 +461,8 @@ upload_expired_deadline_is_not_sent :: proc(t: ^testing.T) {
 	defer surf.client_release(&u.client, handle)
 
 	// The client may fail the expired request before the chunk arrives.
-	chunk, copied := surf.body_chunk_copy([]u8{'a'}, 1)
-	assert(copied.kind == .None)
+	chunk, copied := async.owned_copy_bounded([]u8{'a'}, 1)
+	assert(copied == nil)
 	status, pushed := surf.client_upload_submit(&u.client, handle, &chunk)
 	testing.expect_value(t, pushed.kind, .None)
 
@@ -469,7 +470,7 @@ upload_expired_deadline_is_not_sent :: proc(t: ^testing.T) {
 		testing.expect_value(t, surf.client_upload_finish(&u.client, handle).kind, .None)
 	} else {
 		testing.expect_value(t, status, surf.Upload_Submit_Status.Closed)
-		surf.body_chunk_release(&chunk)
+		async.owned_destroy(&chunk)
 	}
 
 	late, done := upload_wait(&u.client, handle, 3 * time.Second)
