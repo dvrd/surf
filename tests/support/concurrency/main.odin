@@ -160,8 +160,6 @@ finish :: proc(s: ^State, id: int, response: ^surf.Response, error: surf.HTTP_Er
 	surf.response_destroy(response)
 	intrinsics.atomic_add(&s.finished, 1)
 }
-// client_take on a handle already taken hands out an empty Response, so the
-// two consumers claim a record before either takes it.
 take :: proc(s: ^State, h: surf.Request_Handle, id: int) {
 	sync.lock(&s.mu)
 
@@ -324,7 +322,6 @@ main :: proc() {
 		thread.destroy(worker)
 	}
 
-	// Every losing race must resolve to exactly one completed, retired owner.
 	for item in s.records {
 		if !item.accepted {
 			continue

@@ -1,6 +1,3 @@
-// Public Client redirect matrix, one cell per mode. The peer is
-// tests/support/redirect/peer.
-
 package main
 
 import "core:encoding/json"
@@ -9,7 +6,6 @@ import "core:strings"
 import "core:time"
 import "support"
 
-// downgrade is TLS-only. The peer mode is "downgrade", not "tls-downgrade".
 redirect_TCP_MODES :: [?]string {
 	"get301",
 	"get302",
@@ -353,8 +349,6 @@ single_wire :: proc(mode: string) -> bool {
 	return false
 }
 
-
-// Every name the peer resolved is one of want, and each of want was resolved.
 redirect_names_cover :: proc(items: json.Array, want: []string) -> bool {
 	for item in items {
 		text, ok := item.(json.String)

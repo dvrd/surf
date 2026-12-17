@@ -155,8 +155,6 @@ run_client :: proc() {
 		deadline = time.tick_add(time.tick_now(), 700 * time.Millisecond)
 	}
 
-	// A queued request must still be waiting for the connection when its own
-	// cutoff passes, so the blocker outlives it.
 	if action == "close" && phase == "queued" {
 		deadline = time.tick_add(time.tick_now(), 1500 * time.Millisecond)
 	}

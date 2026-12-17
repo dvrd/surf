@@ -1,7 +1,3 @@
-// HTTP/1 peer for the concurrency matrix. Optional TLS 1.3 uses a generated
-// P-256 root at dir/root.pem. POST /work/N must echo N in the body and X-Id.
-// success expects 64 distinct rows and at most two connections. shutdown writes
-// the response headers, waits for dir/release, then writes the body.
 package main
 
 import loopback "../../loopback"

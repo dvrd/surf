@@ -5,10 +5,6 @@ import "shared:async"
 
 UPLOAD_BUFFER_SIZE :: 32 * 1024
 
-// Borrows the source at its current position. Exactly content_length bytes are
-// consumed: excess bytes stay unread, and no EOF probe, rewind, close or replay
-// occurs. Reads must be cooperatively bounded; a transport deadline cannot
-// preempt an arbitrary blocking source callback. Files use os.to_stream(file).
 Upload_Source :: struct {
 	stream:         io.Stream,
 	content_length: i64,

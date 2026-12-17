@@ -44,13 +44,9 @@ Ws_Peer_Mode :: enum {
 	Too_Big,
 	Slow,
 	Cancel,
-	// Sends two messages once go is set.
 	Wakes,
-	// The first fragment of a message, then nothing but Pongs.
 	Stall_Message,
-	// The first bytes of a frame, then nothing.
 	Stall_Frame,
-	// No message; answers Pings.
 	Idle,
 }
 
@@ -69,8 +65,6 @@ Ws_Peer :: struct {
 	go:            int,
 }
 
-// The session ends through its operations: a failed open, or a read that
-// ended with the session once no close is outstanding.
 Ws_Test :: struct {
 	client:                                               Client,
 	handle:                                               WebSocket_Handle,
@@ -169,7 +163,6 @@ websocket_open_rejects_bad_requests_synchronously :: proc(t: ^testing.T) {
 		.Invalid_Handle,
 	)
 
-	// The listener never accepts, so the upgrade stays in flight.
 	handle, opened := client_websocket_open(&c, url, {ping_interval = WEBSOCKET_PING_OFF}, &op)
 	testing.expect_value(t, opened.kind, .None)
 	if opened.kind != .None {
@@ -340,8 +333,6 @@ websocket_tls_loopback_by_address_and_by_name :: proc(t: ^testing.T) {
 		return
 	}
 
-	// The peer serves, in order: echo by address, a wrong host, echo by name
-	// and the platform roots.
 	ws_tls_echo(t, fmt.tprintf("wss://127.0.0.1:%d/ws", port), pool, false)
 	if testing.failed(t) {
 		return
@@ -360,7 +351,6 @@ websocket_tls_loopback_by_address_and_by_name :: proc(t: ^testing.T) {
 	ws_tls_platform_roots(t, port)
 }
 
-// named dials localhost by name through the hosts file.
 ws_run :: proc(t: ^testing.T, mode: Ws_Peer_Mode, named := false) {
 	testing.set_fail_timeout(t, 20 * time.Second)
 	h := new(Ws_Test)
@@ -495,7 +485,6 @@ ws_client_start :: proc(
 	return true
 }
 
-// Callbacks may run before client_websocket_open has returned the handle.
 ws_handle :: proc(h: ^Ws_Test) -> WebSocket_Handle {
 	for intrinsics.atomic_load_explicit(&h.ready, .Acquire) == 0 {
 		thread.yield()
@@ -504,7 +493,6 @@ ws_handle :: proc(h: ^Ws_Test) -> WebSocket_Handle {
 	return h.handle
 }
 
-// The peer accepted, so the upgrade request is in flight or waiting for its answer.
 ws_cancel_when_accepted :: proc(t: ^testing.T, h: ^Ws_Test) -> bool {
 	start := time.tick_now()
 
@@ -545,7 +533,6 @@ ws_until :: proc(
 	return true
 }
 
-// Releases the session and destroys the client, so every callback has run.
 ws_test_stop :: proc(h: ^Ws_Test) {
 	if h.client_up {
 		if intrinsics.atomic_load_explicit(&h.ready, .Acquire) != 0 {
@@ -640,8 +627,6 @@ ws_expect_case :: proc(t: ^testing.T, h: ^Ws_Test, mode: Ws_Peer_Mode) {
 	}
 }
 
-// url is wss:// at the TLS peer; named checks that the hosts file gave
-// 127.0.0.1 for its host.
 ws_tls_echo :: proc(t: ^testing.T, url: string, roots: ^async.Cert_Pool, named: bool) {
 	h := new(Ws_Test)
 	defer free(h)
@@ -688,8 +673,6 @@ ws_tls_echo :: proc(t: ^testing.T, url: string, roots: ^async.Cert_Pool, named: 
 	}
 }
 
-// Without roots the session verifies against the platform's roots, which do
-// not hold the test root.
 ws_tls_platform_roots :: proc(t: ^testing.T, port: int) {
 	h := new(Ws_Test)
 	defer free(h)
@@ -715,8 +698,6 @@ ws_tls_platform_roots :: proc(t: ^testing.T, port: int) {
 	testing.expect(t, h.read_n == 0 && !h.clean)
 }
 
-// wrong.example resolves to the peer through a stub name server; its
-// certificate names only localhost and 127.0.0.1.
 ws_tls_wrong_host :: proc(t: ^testing.T, port: int, roots: ^async.Cert_Pool) {
 	dns := new(Ws_Dns)
 	defer free(dns)
@@ -791,8 +772,6 @@ ws_submit_read :: proc(h: ^Ws_Test) {
 	client_websocket_read(&h.client, ws_handle(h), &h.read, h.dst[:])
 }
 
-// Runs on the client's task, so nothing queued here is handed to the session
-// before the last write is checked.
 ws_queue_probe :: proc(h: ^Ws_Test) {
 	handle := ws_handle(h)
 	for i in 0 ..< len(h.payload6) {
@@ -812,7 +791,6 @@ ws_queue_probe :: proc(h: ^Ws_Test) {
 		callback  = ws_on_write,
 		user_data = h,
 	}
-	// Every write below is refused, and a refused operation is never queued.
 	h.reject_count = client_websocket_write(&h.client, handle, &extra, .Text, h.payload6[:2]).kind
 	bad := [1]u8{0xff}
 	h.reject_utf8 = client_websocket_write(&h.client, handle, &extra, .Text, bad[:]).kind
@@ -827,8 +805,6 @@ ws_queue_probe :: proc(h: ^Ws_Test) {
 	ws_submit_close(h)
 }
 
-// A failed read is how the session ended; a successful one is followed by the
-// next read, which waits for that end.
 ws_on_read :: proc(op: ^WebSocket_Op) {
 	h := cast(^Ws_Test)op.user_data
 
@@ -991,7 +967,6 @@ ws_peer_serve :: proc(peer: ^Ws_Peer) {
 	case .Stall_Message:
 		frame_n = ws_peer_put(frames[:], 0, false, WS_OP_TEXT, transmute([]u8)string("par"), {})
 	case .Stall_Frame:
-		// The header promises ten bytes; three follow.
 		frame_n =
 			ws_peer_put(frames[:], 0, true, WS_OP_TEXT, transmute([]u8)string("0123456789"), {}) -
 			7
@@ -1021,7 +996,6 @@ ws_peer_serve :: proc(peer: ^Ws_Peer) {
 	}
 }
 
-// Waits for go, then sends a fragmented message and a whole one.
 ws_peer_wakes :: proc(sock: net.TCP_Socket, peer: ^Ws_Peer) {
 	start := time.tick_now()
 
@@ -1141,7 +1115,6 @@ ws_peer_echo_frames :: proc(dst: []u8) -> int {
 	return at
 }
 
-// Payloads stay below 126 bytes, so the length fits the second byte.
 ws_peer_put :: proc(dst: []u8, at: int, fin: bool, opcode: u8, payload: []u8, mask: [4]u8) -> int {
 	at := at
 	mask := mask
@@ -1365,7 +1338,6 @@ Ws_Dns :: struct {
 	socket:  net.UDP_Socket,
 	queries: int,
 	stop:    int,
-	// Answer every A question with 127.0.0.1; otherwise NXDOMAIN.
 	answer:  bool,
 }
 
@@ -1426,7 +1398,6 @@ ws_dns_serve :: proc(dns: ^Ws_Dns) {
 			continue
 		}
 
-		// The question ends after its name, type and class.
 		at := 12
 		for at < n && buf[at] != 0 {
 			at += int(buf[at]) + 1
@@ -1529,7 +1500,6 @@ ws_policy_finish :: proc(harness: ^Ws_Policy_Harness, worker: ^thread.Thread) {
 	}
 }
 
-// Opens ws://host at the listener's port, resolving host only through server.
 ws_policy_run :: proc(
 	t: ^testing.T,
 	allow: bool,
@@ -1711,7 +1681,6 @@ Ws_Owa_Conn :: struct {
 	open_error:  WebSocket_Error,
 	read_error:  WebSocket_Error,
 	close_error: WebSocket_Error,
-	// Reads the owner submits, one at a time.
 	want:        int,
 	upgraded:    int,
 	reading:     int,
@@ -1723,8 +1692,6 @@ Ws_Owa_Conn :: struct {
 	listener_up: bool,
 }
 
-// The caller's own task on the client's runtime. It submits the reads and is
-// otherwise woken for nothing.
 Ws_Owa :: struct {
 	rt:        async.Runtime,
 	task:      async.Task,
@@ -1797,7 +1764,6 @@ ws_owa_on_read :: proc(op: ^WebSocket_Op) {
 		conn.read_error = op.error
 		intrinsics.atomic_store_explicit(&conn.failed, 1, .Release)
 
-		// Without a close, the failed read is how the session ended.
 		if intrinsics.atomic_load_explicit(&conn.closing, .Acquire) == 0 {
 			intrinsics.atomic_store_explicit(&conn.done, 1, .Release)
 		}
@@ -1972,8 +1938,6 @@ ws_owa_options :: proc() -> WebSocket_Options {
 	return {handshake_timeout = 5 * time.Second, close_timeout = 500 * time.Millisecond}
 }
 
-// The read stays pending while the caller's task is woken for other reasons,
-// then completes with each whole message in order.
 @(test)
 websocket_read_survives_unrelated_wakes :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 20 * time.Second)
@@ -2027,8 +1991,6 @@ websocket_read_survives_unrelated_wakes :: proc(t: ^testing.T) {
 	testing.expect_value(t, conn.peer.status, WS_PEER_OK)
 }
 
-// One configuration: a stalled message or frame ends its session, an idle
-// session whose peer answers Pings outlives every one of those bounds.
 @(test)
 websocket_stalled_message_times_out_and_idle_session_stays_open :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 20 * time.Second)

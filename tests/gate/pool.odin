@@ -1,6 +1,3 @@
-// Public Client pool, framing, and trust matrix.
-// The peer is tests/support/pool/peer.
-
 package main
 
 import "core:encoding/json"
@@ -244,7 +241,6 @@ pool_verify :: proc(mode: string, encrypted: bool, native, peer: json.Value) -> 
 				if !host_ok || !strings.equal_fold(hostname(host), want[i]) {
 					return "hostname"
 				}
-				// surf sends the URL's host as SNI without lowercasing it.
 				sni, sni_ok := support.string_field(event, "sni")
 				if encrypted && (!sni_ok || !strings.equal_fold(sni, want[i])) {
 					return "sni"

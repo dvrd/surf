@@ -1,6 +1,3 @@
-// Streaming, upload, gzip, and redirect wire matrix.
-// The peer is tests/support/stream/peer. Vet flags apply to the fixture only.
-
 package main
 
 import "core:crypto/hash"
@@ -89,7 +86,6 @@ CASES :: [?]stream_Case {
 
 HEX :: "0123456789abcdef"
 
-// Two queued response chunks of at most 16 KiB each, plus allocator slack.
 STREAM_BACKING_LIMIT :: 2 * 16384 + 4096
 
 #assert(len(CASES) == 69)
@@ -287,13 +283,11 @@ validate :: proc(mode: string, size: int, encrypted: bool, native, peer: json.Va
 			return reason
 		}
 	} else if mode == "gzip-members" {
-		// The second member is 31 pattern bytes and is part of the body.
 		if !support.eq_int(native, "bytes", size + 31) ||
 		   !same_string(native, "sha256", peer, "body_sha256") {
 			return "gzip members"
 		}
 	} else if mode == "conflicting-framing" {
-		// Transfer-Encoding overrides Content-Length, so the empty chunk is the body.
 		if !support.eq_int(native, "status", 200) || !support.eq_int(native, "bytes", 0) {
 			return "conflicting framing"
 		}
@@ -418,8 +412,6 @@ validate_error :: proc(mode: string, size: int, native, peer: json.Value) -> str
 		}
 	}
 	if strings.has_prefix(mode, "allocation-") {
-		// The engine fault is the dialed connection; the head fault is the
-		// first allocation once the request is on the wire.
 		point := 9
 		if mode != "allocation-engine" {
 			point = 1

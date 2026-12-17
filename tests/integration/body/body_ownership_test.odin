@@ -99,7 +99,6 @@ response_body_rejection_preserves_original_response :: proc(t: ^testing.T) {
 	)
 	_, nil_error := surf.response_take_body(nil)
 	testing.expect(t, nil_error == async.Owned_Error.Invalid_Input)
-	// Mismatched views must not drop the response's actual owning storage.
 	response.body_storage = make([dynamic]u8, 2, 8)
 	defer delete(response.body_storage)
 	original := raw_data(response.body_storage)
@@ -138,7 +137,6 @@ empty_body_can_transfer_as_an_owned_zero_byte_chunk :: proc(t: ^testing.T) {
 	async.owned_destroy(&chunk)
 }
 
-// A body whose size the head gives is read into one allocation of that size.
 @(test)
 body_of_known_size_is_allocated_once :: proc(t: ^testing.T) {
 	body := strings.repeat("x", 200000, context.temp_allocator)
@@ -158,11 +156,9 @@ body_of_known_size_is_allocated_once :: proc(t: ^testing.T) {
 	defer surf.response_destroy(&response)
 	testing.expect(t, string(response.body) == body)
 	testing.expect_value(t, cap(response.body_storage), len(body))
-	// The header strings, the header fields and the body.
 	testing.expect_value(t, tracker.total_allocation_count, 3)
 }
 
-// Without a size the body grows, also past the read buffer.
 @(test)
 body_of_unknown_size_is_whole :: proc(t: ^testing.T) {
 	body := strings.repeat("0123456789", 20000, context.temp_allocator)

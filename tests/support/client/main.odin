@@ -112,8 +112,6 @@ main :: proc() {
 		cutoff,
 	)
 	assert(error.kind == .None)
-	// No runtime worker can have written the source before this overwrite. The
-	// peer must receive the accepted clone after Runtime.start below.
 	for &b in url_storage {
 		b = '!'
 	}
@@ -138,7 +136,6 @@ main :: proc() {
 		header(&response_a, "X-Sequence") == "A" &&
 		header(&response_a, "X-Connection") == "1",
 	)
-	// The completion was already polled; taking does not queue another one.
 	_, available := surf.client_poll(&c)
 	assert(!available)
 	assert(surf.client_release(&c, handle).kind == .None)
@@ -298,7 +295,6 @@ run_progress :: proc(endpoint: net.Endpoint, encrypted: bool, dir: string) {
 		time.sleep(time.Millisecond)
 	}
 
-	// The held exchange owns the origin's one connection: these two wait for it.
 	expiry := time.tick_add(time.tick_now(), 300 * time.Millisecond)
 	expired_url := fmt.tprintf("%s://127.0.0.1:%d/expired", scheme, endpoint.port)
 	expired, error_expired := surf.client_submit(&c, {method = .GET, url = expired_url}, expiry)

@@ -66,8 +66,6 @@ body_is :: proc(body: []u8, n: int, value: u8) -> bool {
 	return true
 }
 
-// ALPN picks h2; requests on one Client share one connection, including two
-// in flight at once, a stream the server resets, and a failed body limit.
 @(test)
 http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 120 * time.Second)
@@ -140,7 +138,6 @@ http2_alpn_multiplexes_requests_on_one_connection :: proc(t: ^testing.T) {
 	surf.response_destroy(&reset)
 	testing.expect(t, reset_error.cause != nil)
 	testing.expect_value(t, reset_error.write_effect, .Unknown)
-	// INTERNAL_ERROR, the code the peer resets /reset with.
 	testing.expect_value(t, reset_error.peer_code, 2)
 	testing.expect_value(t, peer_count(peer, "\"path\":\"/reset\"") - resets, 1)
 	after, after_error := surf.client_execute(
@@ -233,8 +230,6 @@ http2_deadline_cancellation_and_body_limit_keep_their_phases :: proc(t: ^testing
 	surf.response_destroy(&big)
 }
 
-// A certificate the roots do not trust fails the handshake: no request
-// reaches the peer.
 @(test)
 http2_untrusted_certificate_is_refused_before_any_request :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)
@@ -343,9 +338,6 @@ http2_missing_alpn_stays_on_http1 :: proc(t: ^testing.T) {
 	testing.expect(t, peer_wait_count(peer, "\"alpn\":\"\"", 1, 5 * time.Second))
 }
 
-// GOAWAY with last-stream 0 right after the preface: the server says it
-// processed nothing. The exchange sends the request once more on a new
-// connection, and that one says the same, so the call fails as not sent.
 @(test)
 http2_goaway_does_not_send_the_request :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)

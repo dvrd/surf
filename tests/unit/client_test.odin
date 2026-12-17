@@ -40,7 +40,6 @@ released_requests_leave_no_completion_behind :: proc(t: ^testing.T) {
 	}
 	defer client_destroy(&c)
 
-	// client_execute releases each request without calling client_poll.
 	for _ in 0 ..< 4 * capacities.requests {
 		response, error := client_execute(&c, {method = .GET, url = "http://127.0.0.1:1/"})
 		response_destroy(&response)

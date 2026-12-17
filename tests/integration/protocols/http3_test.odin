@@ -84,8 +84,6 @@ http3_body_over_the_limit_fails :: proc(t: ^testing.T) {
 	testing.expect(t, surf.error_cause(error) == async.HTTP_Error.Body_Oversized)
 }
 
-// Nothing answers HTTP/3 at the port, but TCP does. A GET falls back to TCP
-// once; a POST is never sent again over TCP.
 @(test)
 http3_get_falls_back_to_tcp_once_and_post_is_not_replayed :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 60 * time.Second)
@@ -162,8 +160,6 @@ alt_svc_on_the_same_port_opens_http3 :: proc(t: ^testing.T) {
 	testing.expect(t, site.requests(s, .HTTP3) >= 1)
 }
 
-// The client's HTTP/3 pool has a task of its own on the caller's runtime, and
-// the client ends while that runtime goes on.
 @(test)
 client_that_used_http3_is_destroyed_on_a_live_runtime :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -212,7 +208,6 @@ client_that_used_http3_is_destroyed_on_a_live_runtime :: proc(t: ^testing.T) {
 		testing.expect_value(t, surf.client_destroy(&c).kind, surf.Client_Error_Kind.None)
 	}
 
-	// Every task the clients started has ended.
 	testing.expect(t, async.wait_idle(&r) == nil)
 	async.shutdown(&r)
 	async.join(&r)
@@ -226,8 +221,6 @@ Blocking_Call :: struct {
 	done:  sync.Sema,
 }
 
-// A blocking call from a worker of the client's runtime could hold the worker
-// the client's task is on, for good. It is refused from every one of them.
 @(test)
 client_execute_is_refused_on_a_worker_of_its_runtime :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)

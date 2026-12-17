@@ -11,10 +11,6 @@ SUITE_TIMEOUT :: 300 * time.Second
 TERM_GRACE :: 5 * time.Second
 POLL :: 250 * time.Millisecond
 
-// Darwin rejects setpgid after a successful exec, and odin test spawns the
-// suite binary. The group has to exist before exec or a timeout cannot reach
-// that child. process_wait also retries EINTR, so the suite is polled with
-// waitpid and the signal flag is observed between polls.
 spawn_grouped :: proc(command: []string, working_dir: string, log: string = "") {
 	if len(command) == 0 {
 		say_err("empty command\n")
@@ -41,7 +37,6 @@ spawn_grouped :: proc(command: []string, working_dir: string, log: string = "") 
 		cwd = text
 	}
 
-	// The child takes the log as stdout and stderr, so both keep their order in one file.
 	output := posix.FD(-1)
 	if log != "" {
 		path, err := strings.clone_to_cstring(log)
@@ -140,7 +135,6 @@ spawn_grouped :: proc(command: []string, working_dir: string, log: string = "") 
 			finish(1)
 		}
 
-		// EOF means the child exec'd and CLOEXEC closed the pipe.
 		if read_count == 0 {
 			return
 		}

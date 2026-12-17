@@ -1,10 +1,5 @@
 package site
 
-// An in-process HTTPS server on shared:async's Server: HTTP/1.1, HTTP/2 and
-// HTTP/3 on one port of 127.0.0.1, with the localhost certificate at
-// ../http3. Every request is answered 200; /protocol answers with the protocol
-// that carried it, /echo with the request body, anything else with its path.
-
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
@@ -28,7 +23,6 @@ Site :: struct {
 	begin_error: async.Error,
 	ready:       sync.Sema,
 	done:        sync.Sema,
-	// Requests that arrived, per protocol.
 	requests:    [async.Protocol]int,
 }
 
@@ -51,7 +45,6 @@ protocol_name :: proc(p: async.Protocol) -> string {
 	return "?"
 }
 
-// A port free for TCP and UDP at once, so HTTP/3 listens at the URL's port.
 shared_port :: proc() -> int {
 	for _ in 0 ..< 32 {
 		listener, listen_error := net.listen_tcp({net.IP4_Loopback, 0})
@@ -73,7 +66,6 @@ shared_port :: proc() -> int {
 	return 0
 }
 
-// Starts serving protocols (.HTTP3 needs the TCP side too, at the same port).
 start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 	allocator := runtime.heap_allocator()
 
@@ -102,7 +94,6 @@ start :: proc(s: ^Site, protocols: bit_set[async.Protocol]) -> bool {
 		tls = async.Accept_TLS_Config{certificates = s.presented[:]},
 		protocols = protocols,
 		quic_port = s.port,
-		// One test binary begins many servers: each plans its own memory.
 		memory_limit = 64 * 1024 * 1024,
 	}
 	s.task = {

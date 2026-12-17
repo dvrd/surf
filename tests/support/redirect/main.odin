@@ -14,8 +14,6 @@ import "shared:async/budget"
 import "shared:async/tls"
 import "shared:surf"
 
-// The peer holds each cutoff hop for 300 ms: the first hop has 500 ms to
-// arrive, and the third cannot finish before the cutoff.
 CUTOFF :: 800 * time.Millisecond
 CUTOFF_SLACK :: 400 * time.Millisecond
 
@@ -31,7 +29,6 @@ fd_count :: proc() -> int {
 	return n
 }
 
-// The cross-policy cell refuses the port of the peer's second listener.
 refused_port: int
 
 refuse_other :: proc(_: string, addresses: []net.Endpoint, _: rawptr) -> bool {
@@ -141,8 +138,6 @@ main :: proc() {
 	warmup_case := encrypted && mode == "cutoff"
 
 	if warmup_case {
-		// Only the first origin is set up before the timed request's cutoff is
-		// chosen; every later hop's TLS setup spends the cutoff.
 		assert(async.start(&r) == nil)
 		warmup_url := fmt.tprintf("https://127.0.0.1:%d/warmup", endpoint.port)
 		warmup_handle, warmup_error := surf.client_submit(&c, {url = warmup_url})
@@ -226,7 +221,6 @@ main :: proc() {
 			thread.yield()
 		}
 
-		// The second hop's request is on the wire: the stage reaches Reading.
 		for {
 			stage, stage_error := surf.client_request_stage(&c, handle)
 			assert(stage_error.kind == .None)
@@ -311,7 +305,6 @@ main :: proc() {
 		case "cancel":
 			assert(surf.error_cause(e) == .Host_Cancelled && e.phase == .Cancellation && e.status == .Found)
 		case "close":
-			// A close lets the request in flight run to its deadline.
 			assert(e.phase == .Deadline && e.phase == .Deadline && e.status == .Found)
 		case:
 			assert(e.cause == surf.Request_Error.Unsafe_Redirect && e.phase == .Protocol && e.status != .None)

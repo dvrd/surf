@@ -1,6 +1,3 @@
-// HTTP/1 pool peer. TLS 1.3 is tests/support/loopback: wrong.pem is minted first and
-// root.pem last, so the handshake key is the root identity. Records, KeyUpdate,
-// and partial ciphertext use that stack; this file does not seal on its own.
 package main
 
 import loopback "../../loopback"
@@ -131,8 +128,6 @@ ensure_dir :: proc() {
 	}
 }
 
-// mint_p256 replaces the one installed identity. wrong.pem is written first;
-// the following mint installs the root.pem key used for the handshake.
 issue_certificates :: proc() -> bool {
 	names := [3]string{"localhost", "a.pool.test", "b.pool.test"}
 	raw := [4]u8{127, 0, 0, 1}
@@ -228,8 +223,6 @@ adopt :: proc(fd: net.TCP_Socket) {
 	net.set_option(fd, .TCP_Nodelay, true)
 	net.set_option(fd, .Send_Timeout, 12 * time.Second)
 	loopback.set_recv_timeout(fd, 12 * time.Second)
-	// The listening socket is non-blocking, and an accepted socket keeps that.
-	// This worker has to wait for the next request on a kept-alive connection.
 	if net.set_blocking(fd, true) != nil {
 		net.close(fd)
 		fail("blocking")

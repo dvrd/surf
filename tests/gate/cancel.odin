@@ -1,6 +1,3 @@
-// Held-phase cancel matrix. The peer is tests/support/cancel/peer.
-// Cases live in tests/support/cancel/cases.json.
-
 package main
 
 import "core:encoding/json"
@@ -295,7 +292,6 @@ cancel_verify :: proc(item: cancel_Case, native, peer: json.Value) -> string {
 			return "write effect"
 		}
 	}
-	// client_close lets requests in flight run to their own cutoff.
 	deadline := item.action == "total" || item.action == "setup" || item.action == "close"
 	if deadline {
 		elapsed, elapsed_ok := support.f64_field(native, "elapsed_ms")
@@ -449,8 +445,6 @@ load_cases :: proc() -> (cases: [dynamic]cancel_Case, ok: bool) {
 			free_cases(&cases)
 			return
 		}
-		// Each layer has its own expectation fields; the layer's branch below
-		// requires the ones it reads.
 		has_stage, has_terminal, has_runtime: bool
 		row.expected_stage, has_stage = clone_field(item, "expected_stage")
 		row.expected_terminal, has_terminal = clone_field(item, "expected_terminal_phase")

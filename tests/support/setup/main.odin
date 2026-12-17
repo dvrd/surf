@@ -87,8 +87,6 @@ main :: proc() {
 
 			if mode == "connect" {
 				assert(error == nil)
-				// Returned socket is blocking: an empty read must wait until the
-				// peer sends data rather than report Would_Block.
 				assert(net.set_option(socket, .Receive_Timeout, time.Second) == nil)
 				data: [1]u8
 				n, receive_error := net.recv(socket, data[:])
@@ -121,8 +119,6 @@ main :: proc() {
 				config.setup_timeout = 40 * time.Millisecond
 			}
 
-			// The peer finishes the handshake and then stays silent, so the
-			// request is written and only the total deadline can end it.
 			if mode == "tls-complete" {
 				config.timeout = 150 * time.Millisecond
 				config.setup_timeout = 40 * time.Millisecond

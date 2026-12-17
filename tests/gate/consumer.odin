@@ -1,5 +1,3 @@
-// A minimal consumer of the public API. The fixture prints one marker line.
-
 package main
 
 import "core:fmt"

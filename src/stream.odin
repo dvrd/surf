@@ -6,18 +6,11 @@ import "core:time"
 import "shared:async"
 
 Stream_Options :: struct {
-	// Set: the body is pushed with client_upload_submit, exactly this many
-	// bytes, then client_upload_finish.
 	upload_length:     Maybe(i64),
-	// Body bytes handed out, after decoding. Zero is Config.max_body_size.
 	max_decoded_bytes: u64,
-	// The codings advertised in Accept-Encoding and decoded. An empty set, or
-	// .Identity alone, advertises none and hands out the body as sent.
 	decoding:          bit_set[async.Coding],
 }
 
-// The response head. response has no body: it arrives through
-// client_stream_next. Destroy with stream_head_destroy.
 Stream_Head :: struct {
 	response: Response,
 }
@@ -30,7 +23,6 @@ Stream_Read_Status :: enum {
 
 Upload_Submit_Status :: enum {
 	Accepted,
-	// The queue is full: the chunk stays the caller's. Retry after a notify.
 	Backpressure,
 	Closed,
 	Invalid,
@@ -40,8 +32,6 @@ stream_head_destroy :: proc(head: ^Stream_Head) {
 	response_destroy(&head.response)
 }
 
-// Submits request and hands its body out in chunks as it arrives. Without
-// options.upload_length the request body is request.body.
 client_submit_stream :: proc(
 	c: ^Client,
 	request: Request,
@@ -63,8 +53,6 @@ client_submit_stream :: proc(
 	return submit(c, request, deadline, submit_options)
 }
 
-// Moves the head into destination once it arrived: .Pending before that,
-// .Request_Error when the request failed first.
 client_stream_take_head :: proc(
 	c: ^Client,
 	handle: Request_Handle,
@@ -98,8 +86,6 @@ client_stream_take_head :: proc(
 	return {}
 }
 
-// The next body chunk, moved into destination. .End once the body ended;
-// .Request_Error when the request failed.
 client_stream_next :: proc(
 	c: ^Client,
 	handle: Request_Handle,
@@ -139,7 +125,6 @@ client_stream_next :: proc(
 	return .End, {}
 }
 
-// Queues one upload chunk; on .Accepted the client owns it.
 client_upload_submit :: proc(
 	c: ^Client,
 	handle: Request_Handle,
@@ -177,7 +162,6 @@ client_upload_submit :: proc(
 	return .Accepted, {}
 }
 
-// Ends the upload. A source_error fails the request with it.
 client_upload_finish :: proc(
 	c: ^Client,
 	handle: Request_Handle,
@@ -201,8 +185,6 @@ client_upload_finish :: proc(
 
 	return {}
 }
-
-// ---- the task ----
 
 stream_head_publish :: proc(s: ^Client_State, slot: ^Slot, head: async.Client_Response) {
 	slot.head_ready = true
@@ -262,7 +244,6 @@ stream_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 		}
 	}
 
-	// Paused while the caller drains its chunks; the deadline still holds.
 	if async.sleep_until_earlier(s.runtime, slot.deadline) == nil {
 		request_fail(s, slot, http_failure(.Deadline_Exceeded, .Deadline))
 	}

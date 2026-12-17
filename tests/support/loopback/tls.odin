@@ -36,8 +36,6 @@ Conn :: struct {
 	out_iv:         [12]u8,
 	in_seq:         u64,
 	out_seq:        u64,
-	// Application traffic secrets. The record oracle reads these; handshake
-	// keys are never stored here.
 	client_secret:  [32]u8,
 	server_secret:  [32]u8,
 	app_records:    int,
@@ -147,7 +145,6 @@ CERT_VERIFY_CONTEXT :: [98]u8 {
 	0x20,
 	0x20,
 	0x20,
-	// "TLS 1.3, server CertificateVerify\0"
 	0x54,
 	0x4c,
 	0x53,
@@ -184,8 +181,6 @@ CERT_VERIFY_CONTEXT :: [98]u8 {
 	0x00,
 }
 
-// dir holds leaf.pem and key.pem. The default is relative to a peer's own
-// directory under tests/support.
 load_identity :: proc(dir := "../credentials") -> bool {
 	cert_path := strings.concatenate({dir, "/leaf.pem"}, context.temp_allocator)
 	key_path := strings.concatenate({dir, "/key.pem"}, context.temp_allocator)
@@ -218,7 +213,6 @@ load_identity :: proc(dir := "../credentials") -> bool {
 	return peer_cert_n > 0
 }
 
-// PKCS#8 Ed25519: OCTET STRING wrapping a 32-byte seed.
 ed25519_seed :: proc(der: []u8) -> (seed: [32]u8, ok: bool) {
 	for i in 0 ..< len(der) - 34 {
 		if der[i] == 0x04 && der[i + 1] == 0x22 && der[i + 2] == 0x04 && der[i + 3] == 0x20 {
@@ -299,9 +293,6 @@ read_record :: proc(fd: net.TCP_Socket, dst: []u8) -> (kind: u8, body: []u8, sta
 	return header[0], dst[:length], .Ok
 }
 
-// ServerHello, then the compatibility ChangeCipherSpec, then one handshake
-// record carrying EncryptedExtensions through Finished. Finished ends that
-// record: the client rejects a key change in the middle of a record.
 handshake :: proc(conn: ^Conn, mode: Mode) -> bool {
 	storage: [12 * 1024]u8
 	kind, body, status := read_record(conn.fd, storage[:])
@@ -460,7 +451,6 @@ handshake :: proc(conn: ^Conn, mode: Mode) -> bool {
 			break
 		}
 	}
-	// Application secrets cover the transcript through server Finished.
 	hash.final(&transcript, digest[:], true)
 	if client_finished[0] != 20 ||
 	   got != 36 ||
@@ -715,7 +705,6 @@ write_extensions :: proc(dst: []u8, alpn: string) -> int {
 
 write_certificate :: proc(dst: []u8) -> int {
 	der := peer_cert[:peer_cert_n]
-	// context, list length, cert length, der, empty extensions.
 	body := 1 + 3 + 3 + len(der) + 2
 	if 4 + body > len(dst) {
 		return -1
@@ -860,8 +849,6 @@ traffic_secrets :: proc(shared, transcript: []u8, client, server: ^[32]u8) -> bo
 }
 
 application_secrets :: proc(shared, transcript: []u8, client, server: ^[32]u8) -> bool {
-	// Recompute the handshake secret, then the master secret. The transcript
-	// here runs through server Finished.
 	zeros: [32]u8
 	early, stage, hs, master: [32]u8
 	defer crypto.zero_explicit(&early, size_of(early))
@@ -929,9 +916,6 @@ seal :: proc(conn: ^Conn, kind: u8, body: []u8) -> bool {
 	)
 }
 
-// seal_wire builds one TLS record and advances the send sequence without
-// writing it. The sequence used is recorded for the oracle. dst receives
-// header || ciphertext || tag.
 seal_wire :: proc(conn: ^Conn, dst: []u8, body: []u8, kind: u8) -> int {
 	if len(body) + 1 > 16 * 1024 || conn.manual_n >= len(conn.manual_seq) {
 		return -1
@@ -966,8 +950,6 @@ seal_wire :: proc(conn: ^Conn, dst: []u8, body: []u8, kind: u8) -> int {
 	return total
 }
 
-// server_key_update sends one KeyUpdate requesting an update, then rotates
-// the server application secret and resets the send sequence.
 server_key_update :: proc(conn: ^Conn) -> bool {
 	message := [5]u8{24, 0, 0, 1, 1}
 	wire: [32]u8
@@ -1058,8 +1040,6 @@ tls_read :: proc(conn: ^Conn, dst: []u8) -> (int, Read_Status) {
 		if status != .Ok {
 			return 0, status
 		}
-		// A client KeyUpdate is a handshake record inside application keys.
-		// Consume it and rotate the read secret. Do not surface it as HTTP.
 		if kind == 22 && conn.plain_n >= 4 && conn.plain[0] == 24 {
 			rotate_secret(&conn.client_secret, &conn.in_key, &conn.in_iv, &conn.in_seq)
 			conn.client_updates += 1

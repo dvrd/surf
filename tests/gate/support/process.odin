@@ -63,8 +63,6 @@ spawn :: proc(command: []string, env: []string = nil) -> (child: Child, ok: bool
 	return child, true
 }
 
-// Kills a child process and collects it. One that could not be collected is
-// reported, because it is left running or as a zombie.
 kill :: proc(process: os.Process) {
 	kill_error := os.process_kill(process)
 	_, wait_error := os.process_wait(process, 2 * time.Second)

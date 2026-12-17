@@ -1,6 +1,3 @@
-// HTTP/1 peer and TLS 1.3 record oracle for the client matrix. The handshake
-// is tests/support/loopback. Manual records, partial ciphertext, and KeyUpdate use
-// the application secrets from that handshake.
 package main
 
 import loopback "../../loopback"

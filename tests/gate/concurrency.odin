@@ -1,7 +1,3 @@
-// Public Client producer/consumer matrix. The peer is
-// tests/support/concurrency/peer. TLS 1.3 is tests/support/loopback.
-// Four cells: success and shutdown, each on TCP and TLS.
-
 package main
 
 import "core:encoding/json"

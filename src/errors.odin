@@ -16,16 +16,12 @@ http_failure :: proc(
 	return {cause = cause, phase = phase, write_effect = write_effect}
 }
 
-// The cause async reported: nil when the request succeeded, or failed for one
-// of surf's own reasons or the upload source's.
 error_cause :: proc(error: HTTP_Error) -> async.Error {
 	cause, _ := error.cause.(async.Error)
 
 	return cause
 }
 
-// Classify only facts available from existing typed diagnostics. A received
-// response is not proof of business success, transaction commit, or replay safety.
 http_error_classify :: proc(
 	error: HTTP_Error,
 	fallback: HTTP_Phase,
@@ -46,7 +42,6 @@ http_error_classify :: proc(
 			result.phase = .Configuration
 		}
 	} else if known == .Deadline || known == .Cancellation || known == .TLS {
-		// These say more than the step the request was in.
 		result.phase = known
 	} else if result.phase == .TLS && known == .Configuration {
 		result.phase = .Configuration
@@ -60,8 +55,6 @@ http_error_classify :: proc(
 	return result
 }
 
-// The phase a cause names by itself. Unknown when only the step the request
-// was in can tell.
 error_phase :: proc(error: Error) -> HTTP_Phase {
 	cause: async.Error
 
@@ -142,7 +135,6 @@ http_phase :: proc(error: async.HTTP_Error) -> HTTP_Phase {
 	return .Unknown
 }
 
-// TLS itself failed: not the socket under it, and not the peer closing it.
 error_is_tls :: proc(error: async.Error) -> bool {
 	#partial switch cause in error {
 	case async.TLS_Protocol_Error:

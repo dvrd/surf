@@ -33,7 +33,6 @@ request_validate_refuses_framing_and_bad_input_before_send :: proc(t: ^testing.T
 		testing.expect_value(t, error.write_effect, .Not_Sent)
 	}
 
-	// surf opens no tunnel, and Unknown has no token to send. TRACE is sent.
 	for method in ([]Method{.CONNECT, .Unknown}) {
 		testing.expect(t, error_cause(request_validate(config, {method = method, url = url}, {})) == async.HTTP_Error.Invalid_Method)
 	}

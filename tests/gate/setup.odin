@@ -1,7 +1,3 @@
-// Owned stand-ins for the setup matrix. TLS 1.3 is tests/support/loopback. The
-// refused port is bound and not listening. Silent connections stay open
-// on their own threads so the accept loop can take the next attempt.
-
 package main
 
 import "../support/loopback"
@@ -52,7 +48,6 @@ run_setup :: proc() {
 	dns := start_dns()
 	run_mode(binary, "dns", setup_port_of(dns.socket), cert, "")
 	run_mode(binary, "surf-dns", setup_port_of(dns.socket), cert, "")
-	// Eight A queries from core:net, and eight A plus eight AAAA from surf's dial.
 	if dns_count(dns) != 24 {
 		fail(fmt.tprintf("dns requests %d", dns_count(dns)))
 	}
@@ -295,7 +290,6 @@ hold_tls :: proc(fd: net.TCP_Socket) {
 		fd = fd,
 	}
 	defer loopback.conn_wipe(&conn)
-	// One handshake at a time. The identity key is process-global.
 	sync.lock(&handshake_mu)
 	done := loopback.handshake(&conn, .HTTP1)
 	sync.unlock(&handshake_mu)

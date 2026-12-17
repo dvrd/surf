@@ -1,8 +1,3 @@
-// Plain HTTP/1 peer for the allocation-failure matrix. One request per
-// accepted connection. /A waits until dir/release exists, then answers 307
-// Location: /dir/../final. /final answers 200 with the body "response" and a
-// fixed X-Connection of 2. dir/done closes the listener; the process then
-// prints one JSON object and exits.
 package main
 
 import loopback "../../loopback"
@@ -42,7 +37,6 @@ event_mu: sync.Mutex
 main :: proc() {
 	posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 	directory = flag_dir()
-	// make_directory_all rejects a path that already exists. MkdirAll does not.
 	if err := os.make_directory_all(directory, DIR_PERM); err != nil && err != .Exist {
 		fail("directory")
 	}

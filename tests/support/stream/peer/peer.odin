@@ -16,9 +16,6 @@ import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
-// Go compress/flate level 6 and compress/gzip default writer. The wire bytes
-// are the fixture contract, so this is that encoder rather than core:compress.
-
 SCRATCH :: 16 * 1024
 MAX_HEADER :: 64 * 1024
 MAX_BODY :: 64 * 1024 * 1024
@@ -1052,7 +1049,6 @@ estimated_bits :: proc(t: ^Tokens) -> int {
 			}
 		}
 		shannon += 15
-		// Go ranges extraHist[1:literalCount-256], so length extra bits are indexed one below the symbol.
 		for i in 1 ..< LITERAL_COUNT - 256 {
 			v := t.extra_hist[i]
 			if v > 0 {
@@ -1434,7 +1430,6 @@ write_stored_header :: proc(w: ^Bit_Writer, length: int, is_eof: bool) {
 	if length == 0 && is_eof {
 		write_fixed_header(w, true)
 		write_bits(w, 0, 7)
-		// bit_flush would write another owed EOB. The header path already cleared it.
 		n := w.nbytes
 		for w.nbits != 0 {
 			w.bytes[n] = u8(w.bits)
@@ -2323,7 +2318,6 @@ Field :: struct {
 	value: string,
 }
 
-// Strings alias the header storage passed to read_head.
 Request :: struct {
 	method:        string,
 	target:        string,
@@ -2424,7 +2418,6 @@ finish_sha :: proc(ctx: ^sha2.Context_256, dst: []u8) -> int {
 	return hex_encode(dst, raw[:])
 }
 
-// first pattern bytes, then a second member whose pattern starts again at 0.
 digest_pattern_pair :: proc(first, second: int, dst: []u8) -> int {
 	ctx: sha2.Context_256
 	sha2.init_256(&ctx)
@@ -2533,8 +2526,6 @@ nonce_of :: proc(iv: [12]u8, seq: u64) -> [12]u8 {
 	return nonce
 }
 
-// TLS 1.3 close_notify. loopback has no export for the alert record, so the
-// peer seals it with the application write key before the TCP close.
 close_notify :: proc(link: ^Link) {
 	inner := [3]u8{1, 0, 21}
 	cipher: [3]u8
@@ -2649,8 +2640,6 @@ fill_reader :: proc(rd: ^Reader) -> bool {
 	return true
 }
 
-// 16KiB reads match bufio.Reader. Bytes past the header line stay buffered
-// and count as the first body bytes.
 read_slice :: proc(rd: ^Reader) -> (line: []u8, kind: Read_Kind) {
 	for {
 		scanned := rd.buf[rd.r:rd.w]
@@ -2982,7 +2971,6 @@ prepare_compressed :: proc(f: ^Fixture) {
 	case "gzip-trailing":
 		append(&payload, 'x')
 	case "gzip-members":
-		// A second member is part of the body. Its pattern starts again at 0.
 		extra := gzip_payload(31, false, false)
 		append(&payload, ..extra[:])
 		delete(extra)
@@ -3198,7 +3186,6 @@ upload :: proc(f: ^Fixture, link: ^Link, rd: ^Reader, head: Request) {
 	must_write(link, bytes_of("ok"))
 }
 
-// poll, because a receive timeout does not wake accept on Darwin.
 await_quiet :: proc(listener: net.TCP_Socket, limit: time.Duration, hit, observe: string) {
 	deadline := time.time_add(time.now(), limit)
 	for {
@@ -3273,13 +3260,9 @@ redirects :: proc(f: ^Fixture) {
 	if f.mode == "redirect-cross-auth" {
 		require(head.authorization == "Bearer owned-fixture", "initial authorization")
 	}
-	// Two 600 ms holds straddle the client's 1 s deadline, and the first
-	// leaves 400 ms for a slow machine to reach the second hop.
 	if f.mode == "redirect-deadline" {
 		time.sleep(600 * time.Millisecond)
 	}
-	// The client may close once it has read the head, so a body that cannot be
-	// written is no failure.
 	if f.mode == "redirect-malformed" {
 		write_head(&first, 302, 16, fields)
 		write_all(&first, bytes_of("bad"))
@@ -3523,7 +3506,6 @@ emit_line :: proc(text: string) {
 	if _, err := os.write(os.stdout, nl[:]); err != nil {
 		fail("stdout")
 	}
-	// os.write is unbuffered. flush is fsync, which a pipe rejects on Darwin.
 	os.flush(os.stdout)
 }
 

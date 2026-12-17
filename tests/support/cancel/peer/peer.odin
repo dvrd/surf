@@ -1,5 +1,3 @@
-// Held-phase loopback peer. Barriers, DNS questions, and TLS bytes match the
-// Go fixture: dns, tls, write, header, body, redirect, queued, rawconnect.
 package main
 
 import loopback "../../loopback"
@@ -389,8 +387,6 @@ serve_held :: proc(fd: net.TCP_Socket, id: int) -> bool {
 			}
 			ev.response_bytes = len(text)
 			push_event(&ev)
-			// The client may send the redirected request on this kept-alive
-			// connection or close it and dial again.
 			next := read_request(fd, &conn, secure)
 			if !next.ok {
 				return true
@@ -458,8 +454,6 @@ read_request :: proc(fd: net.TCP_Socket, conn: ^loopback.Conn, secure: bool) -> 
 	n := 0
 	for {
 		head, complete, overflow, parsed := loopback.take_request(pending[:n], BODY_CAP)
-		// Overflow is reported as not-ok once the header block is valid and the
-		// body exceeds body_cap. Hold a large upload there; do not drain it.
 		if overflow || (phase == "write" && strings.index(string(pending[:n]), "\r\n\r\n") >= 0) {
 			return request_from_headers(pending[:n])
 		}
@@ -616,7 +610,6 @@ read_full :: proc(fd: net.TCP_Socket, dst: []u8) -> bool {
 	return true
 }
 
-// Go reports io.EOF. A blocking Odin recv reports that close as 0, nil.
 quiet_close :: proc(fd: net.TCP_Socket, conn: ^loopback.Conn, secure: bool) -> bool {
 	one: [1]u8
 	for {

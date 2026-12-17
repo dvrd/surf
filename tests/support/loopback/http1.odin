@@ -3,15 +3,11 @@ package loopback
 import "core:strconv"
 import "core:strings"
 
-// One HTTP/1 request. method, path, target, and body alias `pending` and die
-// with it. body_cap is the most body bytes a caller will keep: a larger
-// Content-Length is reported as overflow once that many bytes plus one are
-// buffered, so a hostile length cannot force a full read.
 Head :: struct {
 	method:   string,
 	path:     string,
 	target:   string,
-	headers:  string, // request line and fields, aliasing pending
+	headers:  string,
 	body:     []u8,
 	consumed: int,
 }

@@ -9,10 +9,8 @@ import "shared:async"
 
 Slot_Phase :: enum u8 {
 	Free,
-	// Submitted; the task has not picked it up.
 	Pending,
 	Active,
-	// Completed; the result waits for client_take or client_release.
 	Done,
 }
 
@@ -25,31 +23,23 @@ Request_Step :: enum u8 {
 
 Upload_Kind :: enum u8 {
 	None,
-	// The copied request.body.
 	Body,
-	// Read from an Upload_Source on the task (execute only).
 	Source,
-	// Chunks pushed with client_upload_submit or by client_execute_upload.
 	Queue,
 }
 
-// One request from submit to release. Slots never move: the exchange inside
-// must stay put between its begin and its destroy.
 Slot :: struct {
 	generation:     u64,
 	phase:          Slot_Phase,
 	step:           Request_Step,
 	stage:          Request_Stage,
 	stream:         bool,
-	// Released while in flight: freed when it completes, never reported.
 	released:       bool,
 	cancel:         bool,
-	// url, header strings and body of the submitted request.
 	storage:        []u8,
 	method:         async.HTTP_Method,
 	headers:        []async.HTTP_Header,
 	body:           []u8,
-	// The current hop's URL: in storage, or owned after a redirect.
 	url:            string,
 	url_owned:      bool,
 	request:        async.HTTP_Request,
@@ -67,8 +57,6 @@ Slot :: struct {
 	chunk_at:       int,
 	written:        i64,
 	finished:       bool,
-	// Posted whenever the slot's caller may proceed: it completed, an upload
-	// chunk was taken, or a stream event is ready.
 	waiter:         ^sync.Sema,
 	x:              async.Client_Exchange,
 	x_live:         bool,
@@ -77,26 +65,20 @@ Slot :: struct {
 	redirects:      int,
 	decode:         bit_set[async.Coding],
 	last_status:    async.HTTP_Status,
-	// client_take moved the Response out.
 	taken:          bool,
-	// This hop's response head parsed.
 	head_parsed:    bool,
 	response:       Response,
-	// response_body_size of this hop.
 	body_size:      i64,
 	error:          HTTP_Error,
-	// Streaming.
 	limits:         Stream_Options,
 	head_ready:     bool,
 	head_taken:     bool,
 	chunks:         [dynamic]async.Owned_Chunk,
 	received:       u64,
 	stream_end:     bool,
-	// True while s.completions holds this slot's entry.
 	in_completions: bool,
 }
 
-// Drives one request as far as it can go now.
 request_step :: proc(s: ^Client_State, slot: ^Slot) -> (yield: bool) {
 	if slot.cancel {
 		request_fail(s, slot, http_failure(.Host_Cancelled, .Cancellation))
@@ -132,12 +114,10 @@ request_step :: proc(s: ^Client_State, slot: ^Slot) -> (yield: bool) {
 	return yield
 }
 
-// generation was sampled while s.mu was held. The lock is held again here.
 slot_still_active :: proc(slot: ^Slot, generation: u64) -> bool {
 	return slot.generation == generation && slot.phase == .Active && !slot.released
 }
 
-// False: return from the step. A released slot is left alone; cancel fails it.
 slot_kept :: proc(s: ^Client_State, slot: ^Slot, generation: u64) -> bool {
 	if !slot_still_active(slot, generation) {
 		return false
@@ -154,7 +134,6 @@ slot_kept :: proc(s: ^Client_State, slot: ^Slot, generation: u64) -> bool {
 request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	generation := slot.generation
 	u, parse := async.http_url_parse(slot.url)
-	// Refuse before origin_get. A WebSocket URL parses, and origin_get would dial it.
 	if parse != nil || async.http_url_is_websocket(u) {
 		request_fail(
 			s,
@@ -217,7 +196,6 @@ request_begin :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	sync.lock(&s.mu)
 
 	if !slot_still_active(slot, generation) {
-		// Not live yet, so a later request_fail will not destroy this exchange.
 		if begun == nil && slot.generation == generation && slot.phase == .Active && !slot.x_live {
 			async.client_exchange_destroy(&slot.x)
 		}
@@ -342,8 +320,6 @@ request_send :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	return true
 }
 
-// The upload stops early when the server already answered (read its response)
-// or the producer failed. advanced: go on to the next step now.
 upload_interrupted :: proc(
 	s: ^Client_State,
 	slot: ^Slot,
@@ -374,7 +350,6 @@ upload_interrupted :: proc(
 	return false, false
 }
 
-// The bytes to write next. ready false: wait for the producer.
 upload_data :: proc(
 	s: ^Client_State,
 	slot: ^Slot,
@@ -444,7 +419,6 @@ upload_data :: proc(
 			return nil, false
 		}
 
-		// A queue slot freed up.
 		slot_signal(s, slot)
 		return slot.chunk.data, true
 	case .None:
@@ -462,7 +436,6 @@ upload_advance :: proc(slot: ^Slot, n: int) {
 	}
 }
 
-// An HTTP/1.1 server that answers early stops the upload: read its response.
 request_write_failed :: proc(s: ^Client_State, slot: ^Slot, error: async.Error) -> bool {
 	if error == .EOF {
 		slot.stage = .Reading
@@ -506,7 +479,6 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	slot.last_status = status
 	slot.head_parsed = true
 
-	// Redirect bodies are bounded too.
 	if head.content_length > i64(response_limit(s, slot)) {
 		request_fail(s, slot, http_failure(async.HTTP_Error.Body_Oversized, .Body_Limit))
 		return false
@@ -577,7 +549,6 @@ request_head :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	failure := response_head_copy(&slot.response, status, head.headers, s.response_alloc)
 	slot.body_size = response_body_size(slot, head)
 
-	// content_length is within the body limit: request_head checked it.
 	if failure.cause == nil && slot.body_size > 0 {
 		e := non_zero_reserve(&slot.response.body_storage, int(slot.body_size))
 		if e != nil {
@@ -610,8 +581,6 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	body := &slot.response.body_storage
 
 	for _ in 0 ..< CLIENT_BODY_STEP_LIMIT {
-		// Read in place where there is room. read_buffer takes a body of unknown
-		// size while it is small, and the read that finds the end.
 		spare := raw_data(body^)[len(body):cap(body)]
 		in_place := len(spare) >= CLIENT_READ_IN_PLACE || i64(len(body)) < slot.body_size
 		destination := spare if in_place else s.read_buffer[:]
@@ -635,7 +604,6 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 			}
 
 			if in_place {
-				// Within the capacity, so this cannot fail.
 				grown := non_zero_resize(body, len(body) + n)
 				assert(grown == nil)
 				continue
@@ -677,8 +645,6 @@ request_body :: proc(s: ^Client_State, slot: ^Slot) -> bool {
 	return false
 }
 
-// The size the body will have, when the head says and a body will follow.
-// Zero otherwise: the body then grows as it arrives.
 response_body_size :: proc(slot: ^Slot, head: async.Client_Response) -> i64 {
 	if slot.stream ||
 	   slot.method == .HEAD ||
@@ -711,8 +677,6 @@ request_fail :: proc(s: ^Client_State, slot: ^Slot, error: HTTP_Error) {
 	failure := error
 	effect := failure.write_effect
 
-	// Response_Received needs a status line that parsed, not merely response
-	// bytes.
 	if slot.x_live && effect == .Unknown {
 		on_wire, _ := async.client_exchange_sent(&slot.x)
 		effect = .Not_Sent if !on_wire else (.Response_Received if slot.head_parsed else .Unknown)
@@ -727,8 +691,6 @@ request_fail :: proc(s: ^Client_State, slot: ^Slot, error: HTTP_Error) {
 	failure = http_error_classify(failure, .Read, effect, slot.last_status)
 	request_exchange_end(s, slot)
 
-	// A published head stays until the caller takes it. The body buffer is not
-	// part of that head.
 	if slot.stream && slot.head_ready && !slot.head_taken {
 		moved := slot.response.body_storage
 		slot.response.body_storage = nil
@@ -752,8 +714,6 @@ request_finish :: proc(s: ^Client_State, slot: ^Slot) {
 	}
 
 	assert(slot.phase == .Done && !slot.in_completions)
-	// client_init reserved one entry per slot, and slot_clear takes a slot's
-	// entry out again, so this never allocates.
 	assert(len(s.completions) < cap(s.completions))
 	index := u32(slot_index(s, slot))
 	append(&s.completions, index)
@@ -805,13 +765,11 @@ upload_queue_clear :: proc(slot: ^Slot) {
 	slot.chunk_at = 0
 }
 
-// Frees everything the slot holds and makes it free.
 slot_clear :: proc(s: ^Client_State, slot: ^Slot) {
 	if slot.x_live {
 		request_exchange_end(s, slot)
 	}
 
-	// A request released before client_poll reported it still has its entry.
 	if slot.in_completions {
 		index := u32(slot_index(s, slot))
 
@@ -844,7 +802,6 @@ slot_clear :: proc(s: ^Client_State, slot: ^Slot) {
 	slot.generation = generation
 }
 
-// Body bytes the caller accepts, after decoding.
 response_limit :: proc(s: ^Client_State, slot: ^Slot) -> u64 {
 	if slot.stream && slot.limits.max_decoded_bytes > 0 {
 		return slot.limits.max_decoded_bytes
@@ -862,7 +819,6 @@ status_redirect :: proc(status: async.HTTP_Status) -> bool {
 	return false
 }
 
-// A decoded body was asked for, but async passes this coding through as sent.
 head_coding_undecoded :: proc(slot: ^Slot, head: async.Client_Response) -> bool {
 	if slot.decode == {} || head.coding != .Identity || head.content_length == 0 {
 		return false
@@ -888,8 +844,6 @@ header_find :: proc(headers: []async.HTTP_Header, name: string) -> (string, bool
 	return "", false
 }
 
-// ---- errors ----
-
 begin_error :: proc(slot: ^Slot, error: async.Error) -> HTTP_Error {
 	if error == .Handle_Closed || error == .Host_Cancelled {
 		return http_failure(error, .Cancellation, .Not_Sent)
@@ -903,7 +857,6 @@ begin_error :: proc(slot: ^Slot, error: async.Error) -> HTTP_Error {
 		return http_failure(async.HTTP_Error.Insecure_URL, .Configuration, .Not_Sent)
 	}
 
-	// The exchange keeps the URL's HTTP error behind Invalid_Config.
 	cause := async.client_exchange_failure(&slot.x)
 	if _, is_http := cause.(async.HTTP_Error); !is_http {
 		cause = error
@@ -912,21 +865,18 @@ begin_error :: proc(slot: ^Slot, error: async.Error) -> HTTP_Error {
 	return http_failure(cause, .Configuration, .Not_Sent)
 }
 
-// What the exchange's failure means to a caller.
 exchange_error :: proc(slot: ^Slot, error: async.Error) -> HTTP_Error {
 	result := http_failure(exchange_cause(slot, error))
 	cause := error_cause(result)
 	_, bound := async.client_exchange_protocol(&slot.x)
 
 	if !bound && error_phase(result.cause) == .Unknown {
-		// The dial reports a failed handshake as a protocol failure.
 		handshake := slot.parsed.secure && cause == net.Connection_Error.Protocol_Failed
 		result.phase = .TLS if handshake else .Connect
 	}
 
 	result.peer_code = async.client_exchange_peer_code(&slot.x)
 
-	// The server said it never processed the request: nothing was acted on.
 	if async.client_exchange_not_processed(&slot.x) {
 		result.write_effect = .Not_Sent
 	}
@@ -934,10 +884,7 @@ exchange_error :: proc(slot: ^Slot, error: async.Error) -> HTTP_Error {
 	return result
 }
 
-// The most telling of what a call returned and what the exchange kept.
 exchange_cause :: proc(slot: ^Slot, error: async.Error) -> async.Error {
-	// How the exchange ended says more than what it was doing then. async
-	// reports a handshake its deadline ended as a TLS Internal_Error.
 	if error == .Deadline_Exceeded || error == .Host_Cancelled || error == .Policy_Refused {
 		return error
 	}

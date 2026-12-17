@@ -98,7 +98,6 @@ client_h3_pool_borrows_the_configured_pool :: proc(t: ^testing.T) {
 	testing.expect(t, client_h3_pool(&s) == &pool)
 	testing.expect(t, s.h3_pool == &pool)
 	testing.expect(t, !s.own_h3)
-	// A borrowed pool is the caller's to close.
 	testing.expect(t, client_pool_close(&s))
 	testing.expect(t, s.h3_pool == &pool)
 }

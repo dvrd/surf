@@ -1,7 +1,3 @@
-// Allocation failures on the public Client across a POST and its redirect.
-// The cell count comes from the baseline allocation census, not a fixed native
-// total. The peer is tests/support/failure/peer.
-
 package main
 
 import "core:encoding/json"
@@ -35,7 +31,6 @@ run_failure :: proc() {
 		support.fail(&g, "census")
 	}
 	cells := 1
-	// Each armed allocation fails, cancels its request, or releases it.
 	modes := [?]int{1, 8, 10}
 	for point in 1 ..= calls {
 		for mode in modes {
@@ -46,7 +41,6 @@ run_failure :: proc() {
 			cells += 1
 		}
 	}
-	// A close during an allocation lets the request in flight finish.
 	_, step := failure_cell(&g, peer_bin, fixture_bin, 4, 9)
 	if step != "" {
 		support.fail(&g, step)
@@ -136,8 +130,6 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 			return 0, "body"
 		}
 	}
-	// A request cancelled or released during its redirect may leave the new
-	// hop's connection open before any byte of the request went out.
 	connections, connections_ok := support.int_field(peer, "connections")
 	spare := 1 if mode == 8 || mode == 10 else 0
 	if !connections_ok ||
@@ -167,8 +159,6 @@ failure_verify :: proc(mode: int, native, peer: json.Value) -> (calls: int, reas
 			support.eq_string(native, "error", "Host_Cancelled") &&
 			support.eq_string(native, "phase", "Cancellation")
 		finished := support.eq_string(native, "error", "nil") && two
-		// Point 4 waits on the network afterwards, so its cancel always lands
-		// first. A later point may finish before the cancel does.
 		point, point_found := support.int_field(native, "point")
 		if !point_found {
 			return 0, "point"

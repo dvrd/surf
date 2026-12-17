@@ -44,8 +44,6 @@ invalid_config_is_not_sent :: proc(t: ^testing.T) {
 	testing.expect_value(t, insecure.write_effect, .Not_Sent)
 }
 
-// Each failure after the request reached the peer keeps the write effect
-// unknown, and the POST is never sent a second time.
 @(test)
 public_execute_distinguishes_read_and_timeout_after_the_write :: proc(t: ^testing.T) {
 	for sample in ([]struct {
@@ -283,7 +281,6 @@ outcome_fail_allocate :: proc(
 partial_response_allocation_failures_release_all_owned_storage :: proc(t: ^testing.T) {
 	body := strings.repeat("x", 40000, context.temp_allocator)
 
-	// The header strings, the fields and the body; a chunked body also grows.
 	partial_response_fails_at_each_allocation(
 		t,
 		fmt.tprintf(
@@ -364,8 +361,6 @@ setup_timeout_retains_not_sent_before_tcp_connection :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.status, .None)
 }
 
-// The head and three of ten body octets arrive, then the peer stays silent
-// with the connection open. body_idle_timeout ends the read before timeout.
 @(test)
 public_execute_body_idle_timeout_ends_a_silent_body :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
@@ -389,8 +384,6 @@ public_execute_body_idle_timeout_ends_a_silent_body :: proc(t: ^testing.T) {
 	testing.expectf(t, elapsed < 2 * time.Second, "took %v", elapsed)
 }
 
-// localhost reaches a peer on ::1 alone, and no nameserver is asked: the only
-// one configured never answers.
 @(test)
 public_execute_reaches_localhost_on_ip6_without_dns :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)

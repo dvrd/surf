@@ -11,8 +11,6 @@ Budget_Context :: struct {
 	temporary_initialized: bool,
 }
 
-// Scope/coverage handles borrow host ownership during entry. An annotation is a
-// trusted host promise about an arena's backing, not inference from its pointer.
 budget_begin :: proc(
 	scope, coverage: async.Budget_Scope,
 	backing: mem.Allocator,
@@ -133,8 +131,6 @@ budget_response :: proc(ctx: ^Budget_Context, response: ^Response) {
 	ctx.coverage = {}
 }
 
-// Called only after the context has reached its final caller-owned stack address.
-// Returned temporary allocator views must not escape the blocking operation.
 budget_temporary :: proc(ctx: ^Budget_Context, allocator: mem.Allocator) -> mem.Allocator {
 	assert(!ctx.temporary_initialized)
 	mem.dynamic_arena_init(

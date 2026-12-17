@@ -6,8 +6,6 @@ import "core:strings"
 import "core:testing"
 import "shared:async"
 
-// The runner seeds context.random_generator from t.seed and prints the seed, so
-// a failure replays with -define:ODIN_TEST_RANDOM_SEED=n.
 FUZZ_ROUNDS :: 20_000
 FUZZ_INPUT_MAX :: 96
 
