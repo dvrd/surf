@@ -4,9 +4,9 @@
     {
       "name": "async",
       "source": "https://github.com/dvrd/async.git",
-      "tag": "v0.13.2",
-      "commit": "6afdcebd0882f7ac3d0c57d6dec17cc0e2f8eb35",
-      "hash": "e3af028c5cd871e7f1da37bcd92f19524c310255f38e57c3b3a89ce17b47f738"
+      "tag": "v0.15.0",
+      "commit": "1fd220a69644ec90060c23e7106a907169fcfa3c",
+      "hash": "77d4ecf0ab46d981ddf5f733807054c79436dd726f4e51610c9baf2eef53b6dc"
     }
   ]
 }
