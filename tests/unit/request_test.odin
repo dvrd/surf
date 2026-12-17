@@ -160,7 +160,7 @@ slot_attach_decodes_each_streamed_coding_asked_for :: proc(t: ^testing.T) {
 
 	Case :: struct {
 		stream:   bool,
-		decoding: bit_set[Content_Decoding],
+		decoding: bit_set[async.Coding],
 		decode:   bit_set[async.Coding],
 	}
 
@@ -169,6 +169,8 @@ slot_attach_decodes_each_streamed_coding_asked_for :: proc(t: ^testing.T) {
 		{stream = true, decoding = {.Gzip}, decode = {.Gzip}},
 		{stream = true, decoding = {.Brotli}, decode = {.Brotli}},
 		{stream = true, decoding = {.Gzip, .Brotli}, decode = {.Gzip, .Brotli}},
+		{stream = true, decoding = {.Identity}},
+		{stream = true, decoding = {.Identity, .Gzip}, decode = {.Gzip}},
 		{decoding = {.Gzip, .Brotli}},
 	}
 

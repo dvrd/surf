@@ -783,13 +783,7 @@ slot_attach :: proc(
 	}
 
 	if options.stream {
-		if .Gzip in options.limits.decoding {
-			slot.decode += {.Gzip}
-		}
-
-		if .Brotli in options.limits.decoding {
-			slot.decode += {.Brotli}
-		}
+		slot.decode = options.limits.decoding - {.Identity}
 	}
 }
 

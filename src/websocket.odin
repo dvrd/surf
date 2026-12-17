@@ -30,7 +30,8 @@ WebSocket_Handle :: struct {
 	generation: u64,
 }
 
-// Copied by client_websocket_open. A zero limit or timeout selects async's
+// Copied by client_websocket_open. The limits and timeouts are those of
+// async.WS_Session_Config, under its names. A zero limit or timeout selects async's
 // default (async.WS_DEFAULT_*); async refuses one above its maximum, and the
 // open then fails with .Invalid_Config.
 WebSocket_Options :: struct {
@@ -42,9 +43,9 @@ WebSocket_Options :: struct {
 	headers:           []Header,
 	// One whole message, one received frame, the bytes queued for writing and
 	// the fragments of one message. The queue must hold the largest message.
-	max_message_size:  int,
-	max_frame_payload: int,
-	max_queued_bytes:  int,
+	max_message_bytes:  int,
+	max_frame_bytes: int,
+	max_output_bytes:  int,
 	max_fragments:     int,
 	// DNS, the connect, the TLS handshake and the upgrade together. Zero is
 	// WEBSOCKET_DEFAULT_HANDSHAKE_TIMEOUT.
@@ -472,14 +473,14 @@ client_websocket_subprotocol :: proc(
 // ---- opening ----
 
 websocket_options_valid :: proc(o: WebSocket_Options) -> bool {
-	message := o.max_message_size if o.max_message_size > 0 else async.WS_DEFAULT_MESSAGE_BYTES
-	queued := o.max_queued_bytes if o.max_queued_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
+	message := o.max_message_bytes if o.max_message_bytes > 0 else async.WS_DEFAULT_MESSAGE_BYTES
+	queued := o.max_output_bytes if o.max_output_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
 
 	return(
 		queued >= message &&
-		o.max_message_size >= 0 &&
-		o.max_frame_payload >= 0 &&
-		o.max_queued_bytes >= 0 &&
+		o.max_message_bytes >= 0 &&
+		o.max_frame_bytes >= 0 &&
+		o.max_output_bytes >= 0 &&
 		o.max_fragments >= 0 &&
 		o.handshake_timeout >= 0 &&
 		o.idle_timeout >= 0 &&
@@ -568,19 +569,19 @@ websocket_fill :: proc(
 	}
 
 	slot.max_message =
-		options.max_message_size if \
-			options.max_message_size > 0 else \
+		options.max_message_bytes if \
+			options.max_message_bytes > 0 else \
 			async.WS_DEFAULT_MESSAGE_BYTES
 	slot.max_queued =
-		options.max_queued_bytes if options.max_queued_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
+		options.max_output_bytes if options.max_output_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
 	slot.handshake =
 		options.handshake_timeout if \
 			options.handshake_timeout > 0 else \
 			WEBSOCKET_DEFAULT_HANDSHAKE_TIMEOUT
 	slot.session = {
-		max_frame_bytes   = options.max_frame_payload,
-		max_message_bytes = options.max_message_size,
-		max_output_bytes  = options.max_queued_bytes,
+		max_frame_bytes   = options.max_frame_bytes,
+		max_message_bytes = options.max_message_bytes,
+		max_output_bytes  = options.max_output_bytes,
 		max_fragments     = options.max_fragments,
 		idle_timeout      = options.idle_timeout,
 		frame_timeout     = options.frame_timeout,

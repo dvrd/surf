@@ -21,7 +21,7 @@ HTTP_Error :: struct {
 }
 
 // Return false to refuse every address. user is Config.address_policy_data.
-Address_Policy :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> bool
+Address_Policy :: async.Address_Policy
 
 // Everything is borrowed for as long as a request or Client uses the Config.
 TLS_Config :: struct {
