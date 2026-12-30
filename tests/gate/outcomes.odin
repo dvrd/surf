@@ -1,7 +1,3 @@
-// Owned loopback for the native and legacy outcome fixtures. TLS 1.3 is
-// tests/support/loopback. The client is given a different root, so the handshake
-// is expected to fail before any HTTP request is counted.
-
 package main
 
 import "../support/loopback"
@@ -174,8 +170,6 @@ outcomes_handle :: proc(fd: net.TCP_Socket, encrypted: bool) {
 	conn := loopback.Conn {
 		fd = fd,
 	}
-	// Wipe when handle returns. A defer inside the TLS branch runs when that
-	// branch ends, which is before the request is read.
 	defer loopback.conn_wipe(&conn)
 	if encrypted {
 		if !loopback.handshake(&conn, .HTTP1) {
@@ -356,7 +350,6 @@ outcomes_bytes_index :: proc(buf: []u8, needle: string) -> int {
 	return -1
 }
 
-// Bind without listen so connect is refused and the port stays reserved.
 listen :: proc() -> net.TCP_Socket {
 	socket, err := net.listen_tcp({address = net.IP4_Loopback, port = 0})
 	if err != nil {

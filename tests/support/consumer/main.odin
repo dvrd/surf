@@ -1,9 +1,5 @@
 package main
 
-// A program that uses only surf's public API: execute, a Client on its own
-// runtime, and a Client on a runtime the program owns. The server is a plain
-// HTTP/1.1 loopback thread.
-
 import rt "base:runtime"
 import "core:fmt"
 import "core:mem"

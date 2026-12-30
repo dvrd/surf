@@ -1,5 +1,3 @@
-// Shared process, build, and JSON helpers for the acceptance gates.
-// The gates are one package main in the parent directory.
 package support
 
 import "core:fmt"
@@ -61,7 +59,6 @@ begin :: proc(name: string) -> Gate {
 	return g
 }
 
-// os.exit skips defers, so callers that fail from main still need end.
 end :: proc(g: ^Gate) {
 	if g.root == "" {
 		return

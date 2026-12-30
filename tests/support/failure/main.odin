@@ -39,7 +39,6 @@ Backing :: struct {
 	first:                                                  rawptr,
 	c:                                                      ^surf.Client,
 	handle:                                                 surf.Request_Handle,
-	// Set by an allocation in modes 8 to 10; the helper thread then acts.
 	act:                                                    sync.Sema,
 }
 allocate :: proc(
@@ -84,8 +83,6 @@ allocate :: proc(
 
 		sync.unlock(&p.mu)
 
-		// The client's task holds the client lock while it allocates, so the
-		// cancel or close comes from another thread while this call is in flight.
 		if selected >= 8 {
 			sync.sema_post(&p.act)
 		}
@@ -174,9 +171,6 @@ allocate :: proc(
 		}
 
 		sync.unlock(&p.mu)
-		// The whole State backing's physical Free happens after the public header
-		// was cleared. Reentry and physical header disposal must not invalidate the
-		// outer client_destroy's detached locals.
 		if free_header {
 			assert(surf.client_destroy(p.c).kind == .Invalid_State)
 			free(p.c, p.allocator)
@@ -209,7 +203,6 @@ allocate :: proc(
 	}
 	return nil, .Mode_Not_Implemented
 }
-// Cancels or closes the client when an armed allocation asks for it.
 actor :: proc(p: ^Backing) {
 	if !sync.sema_wait_with_timeout(&p.act, 5 * time.Second) {
 		fmt.eprintf("failure fixture: helper timed out waiting for point %d mode %d\n", p.point, p.mode)
@@ -384,7 +377,6 @@ main :: proc() {
 	assert(async.wait_idle(&r) == nil)
 	assert(async.destroy(&r) == nil)
 
-	// The taken response keeps its allocations after the client is gone.
 	if mode != 10 && completion.error.cause == nil {
 		assert(p.live > 0 && string(response.body) == "response")
 	}

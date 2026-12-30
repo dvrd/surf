@@ -136,7 +136,6 @@ perform :: proc(
 		allocator,
 	)
 }
-// What the Binding behind allocator charged its scope ahead of its allocations.
 binding_spare :: proc(allocator: mem.Allocator) -> u64 {
 	binding, error := async.budget_retain_allocator(allocator)
 	assert(error == nil)
@@ -146,7 +145,6 @@ binding_spare :: proc(allocator: mem.Allocator) -> u64 {
 	return spare
 }
 
-// One response under a roomy scope: what it retains and the scope's peak.
 calibrate :: proc(
 	mode, url: string,
 	allocator: mem.Allocator,
@@ -158,8 +156,6 @@ calibrate :: proc(
 	response, error := perform(mode, url, ctx.a, allocator)
 	record.calls += 1
 	assert(error.cause == nil && len(response.body) == 1024)
-	// A Binding charges its scope in blocks and holds what it charged ahead as
-	// spare: what the response retains is the root's use less that spare.
 	retained = usage(ctx.root).used.bytes - binding_spare(response.allocator)
 	surf.response_destroy(&response)
 	peak = usage(ctx.root).peak.bytes
@@ -170,7 +166,6 @@ calibrate :: proc(
 }
 
 retained :: proc(mode, url: string, allocator: mem.Allocator, record: ^Record) {
-	// One request fits alone. A second cannot fit while the first is retained.
 	held, peak := calibrate(mode, url, allocator, record)
 	ctx := context_create(peak + held / 2, allocator)
 	first, accepted := perform(mode, url, ctx.a, allocator)
@@ -220,8 +215,6 @@ oversize :: proc(mode, url: string, allocator: mem.Allocator, record: ^Record) {
 }
 managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	block := block_cost(allocator)
-	// Only the arena blocks that hold retained responses are charged: room for
-	// three, so the peer's bound is never reached first.
 	ctx := context_create(3 * block + 512, allocator)
 	binding, created := async.budget_binding_create(
 		ctx.a,
@@ -239,7 +232,6 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	)
 	previous := context.temp_allocator
 	context.temp_allocator = mem.dynamic_arena_allocator(&arena)
-	// Each retained body stays in the arena until the scope refuses more.
 	views: [16][]byte
 	count := 0
 	denied := false
@@ -251,7 +243,6 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 			context.temp_allocator,
 		)
 		bytes := response.body
-		// The arena keeps the body; only the scope reference is released.
 		surf.response_destroy(&response)
 
 		if error.write_effect != .Not_Sent {
@@ -280,7 +271,6 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	assert(usage(ctx.root).used.streams == 0 && usage(ctx.root).rejected > 0)
 	context.temp_allocator = previous
 	mem.dynamic_arena_destroy(&arena)
-	// The gate's own Binding is still live and keeps its spare until released.
 	assert(usage(ctx.root).used.bytes == async.budget_stats(binding).spare_bytes)
 	managed_retry(url, &arena, managed, ctx.a, record)
 	mem.dynamic_arena_destroy(&arena)
@@ -292,7 +282,6 @@ managed :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	context_destroy(&ctx)
 }
 
-// What one 4 KiB arena block charges, as a scope observes it.
 block_cost :: proc(allocator: mem.Allocator) -> u64 {
 	ctx := context_create(1024 * 1024, allocator)
 	defer context_destroy(&ctx)
@@ -345,8 +334,6 @@ empty :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	response, error := perform("native", url, ctx.a, allocator, "empty")
 	record.calls += 1
 	assert(error.cause == nil && len(response.body) == 0 && cap(response.body_storage) == 0)
-	// No allocation reference remains in this zero-capacity moved owner; the
-	// headers are charged until the response is destroyed.
 	chunk, taken := surf.response_take_body(&response)
 	assert(taken == nil)
 	surf.response_destroy(&response)
@@ -357,8 +344,6 @@ empty :: proc(url: string, allocator: mem.Allocator, record: ^Record) {
 	async.owned_destroy(&chunk)
 }
 
-// TLS state belongs to the connection, not to the request scope. A denied
-// request has had its handshake and been sent; only its response is refused.
 tls_budget :: proc(url: string, denied: bool, allocator: mem.Allocator, record: ^Record) {
 	limit := u64(4 * 1024 * 1024)
 

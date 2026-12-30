@@ -10,23 +10,17 @@ SERVER_REQUEST_BYTES :: 1 << 20
 
 Action :: enum {
 	Reply,
-	// Close without answering.
 	Close,
-	// Abort the connection with a reset instead of a FIN.
 	Reset,
-	// Never answer; keep the connection open until the client closes it.
 	Silent,
 }
 
 Answer :: struct {
 	action: Action,
 	wire:   string,
-	// Close after the reply instead of reading the next request.
 	close:  bool,
 }
 
-// What the peer received for one request: the head, and the body unless the
-// server answers early. Valid only during the call.
 Received :: struct {
 	method: string,
 	target: string,
@@ -36,13 +30,9 @@ Received :: struct {
 
 Respond :: proc(server: ^Server, request: Received) -> Answer
 
-// A cleartext HTTP/1.1 peer on 127.0.0.1 (::1 with ip6), one thread per
-// connection. Set
-// answer (or respond) before server_start; the counters are read under mu.
 Server :: struct {
 	answer:      Answer,
 	respond:     Respond,
-	// Answer once the request head is in, before its body is read.
 	early:       bool,
 	ip6:         bool,
 	user:        rawptr,
@@ -50,7 +40,6 @@ Server :: struct {
 	mu:          sync.Mutex,
 	accepts:     int,
 	requests:    int,
-	// Bytes read from every connection.
 	received:    int,
 	last:        [dynamic]u8,
 	listener:    net.TCP_Socket,
@@ -93,14 +82,12 @@ server_start :: proc(s: ^Server) -> bool {
 	return true
 }
 
-// Stops accepting, waits for every connection thread, and frees the record.
 server_stop :: proc(s: ^Server) {
 	if s.worker == nil {
 		return
 	}
 
 	sync.atomic_store(&s.stop, true)
-	// accept(2) is not woken by a close from another thread on every platform.
 	loopback: net.Address = net.IP4_Loopback
 	if s.ip6 {
 		loopback = net.IP6_Loopback
@@ -144,7 +131,6 @@ server_received :: proc(s: ^Server) -> int {
 	return s.received
 }
 
-// A copy of the last request the peer received, head and body.
 server_last :: proc(s: ^Server, allocator := context.allocator) -> string {
 	sync.lock(&s.mu)
 	defer sync.unlock(&s.mu)
@@ -219,7 +205,6 @@ server_serve :: proc(connection: ^Server_Connection) {
 			}
 		}
 
-		// An absent Content-Length is zero; a malformed one ends the connection.
 		length, length_valid := content_length(string(pending[:split]))
 
 		if !length_valid {
@@ -241,7 +226,6 @@ server_serve :: proc(connection: ^Server_Connection) {
 			consumed += length
 		}
 
-		// Parsed only now: reading the body may have moved pending.
 		head := string(pending[:split])
 		line_end := strings.index(head, "\r\n")
 		line := head if line_end < 0 else head[:line_end]
@@ -278,7 +262,6 @@ server_serve :: proc(connection: ^Server_Connection) {
 			closed = true
 		}
 
-		// The unread body is still on the wire: no next request can be framed.
 		if s.early {
 			closed = true
 		}
@@ -295,7 +278,6 @@ server_answer :: proc(s: ^Server, request: Received) -> Answer {
 	return s.answer
 }
 
-// False once the client closed, the read failed, or the server is stopping.
 server_fill :: proc(
 	s: ^Server,
 	socket: net.TCP_Socket,

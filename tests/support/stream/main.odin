@@ -21,10 +21,7 @@ import "shared:surf"
 
 RESPONSE_CHUNKS :: 2
 UPLOAD_CHUNKS :: 2
-// The client reads at most this much per response chunk.
 CHUNK_BYTES :: 16384
-// The ninth allocation after submit records the connection the origin is
-// dialing, before it connects.
 ENGINE_FAULT_POINT :: 9
 
 Evidence :: struct {
@@ -172,7 +169,6 @@ hex_digest :: proc(destination: []u8, digest: []u8) {
 	}
 }
 
-// Runs on the client's task with its lock held, so it must not call the client.
 upload_release :: proc(storage: []u8, data: rawptr) {
 	counter := cast(^Upload_Counter)data
 
@@ -260,7 +256,6 @@ tracked_bytes :: proc(f: ^Fixture) -> i64 {
 	return f.track.current_memory_allocated
 }
 
-// A stream with max_decoded_bytes zero is bounded by Config.max_body_size.
 body_limit :: proc(f: ^Fixture) -> int {
 	switch f.mode {
 	case "encoded-limit":
@@ -495,7 +490,6 @@ submit :: proc(f: ^Fixture, endpoint: net.Endpoint) -> surf.Request_Handle {
 	return handle
 }
 
-// A submission the client refuses leaves the chunk with the caller.
 reject_after_finish :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	rejected := upload_chunk(f, 1, 0)
 	before := rejected
@@ -541,7 +535,6 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 			f.evidence.source_accepted_bytes += 1
 		}
 
-		// The runtime has not started, so nothing drained the queue.
 		status, error := surf.client_upload_submit(f.client, handle, &chunks[2])
 		assert(status == .Backpressure && error.kind == .None && async.owned_valid(&chunks[2]))
 		f.evidence.source_rejected += 1
@@ -575,8 +568,6 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	started := time.tick_now()
 	stalled: time.Tick
 	stalled_releases := 0
-	// upload-empty leads with a chunk of no bytes; upload-oversize sends the
-	// body as one chunk larger than the client's write buffer.
 	piece := f.size if f.mode == "upload-oversize" else CHUNK_BYTES
 
 	if f.mode == "upload-empty" {
@@ -589,7 +580,6 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	for offset < f.size {
 		length := min(piece, f.size - offset)
 
-		// The second half arrives one byte longer than the declared length.
 		if f.mode == "upload-overrun" && offset > 0 {
 			length += 1
 		}
@@ -681,8 +671,6 @@ produce :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 	}
 }
 
-// Leaves the stream unread for a while: the client stops reading once its
-// response chunks are queued, so what it holds stays far below the body.
 pause :: proc(f: ^Fixture) {
 	before := tracked_bytes(f)
 	time.sleep(250 * time.Millisecond)
@@ -797,8 +785,6 @@ consume :: proc(f: ^Fixture, handle: surf.Request_Handle) {
 				assert(surf.client_cancel(f.client, handle).kind == .None)
 			}
 
-			// No client call drives the request from here: the peer must see the
-			// connection closed by the client's own task.
 			waiting := time.tick_now()
 
 			for !marked(f, "transport-retired") {

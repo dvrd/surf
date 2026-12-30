@@ -5,7 +5,6 @@ import "core:sync"
 import "core:time"
 import "shared:async"
 
-// Fixed discovery table. A full slot replaces the oldest entry.
 ALT_SVC_SLOTS :: 4
 ALT_SVC_MAX_AGE :: 7 * 24 * 60 * 60
 
@@ -18,16 +17,12 @@ Alt_Svc :: struct {
 	expires:     time.Time,
 }
 
-// Shared by pointer. The zero value is ready to use. Do not copy it after first use.
 Alt_Svc_Cache :: struct {
 	mu:    sync.Mutex,
 	slots: [ALT_SVC_SLOTS]Alt_Svc,
 	next:  int,
 }
 
-// Stores the first same-origin h3 alternative for an authenticated HTTPS origin.
-// clear removes that origin. A missing ma lasts one day. Zero ma, a foreign host,
-// and an unauthenticated origin do not write.
 alt_svc_note :: proc(
 	cache: ^Alt_Svc_Cache,
 	host, value: string,
@@ -131,8 +126,6 @@ alt_svc_lookup :: proc(
 	return 0, false
 }
 
-// The first same-origin h3 alternative. clear is the clear directive.
-// A missing ma is one day, and ma is capped at ALT_SVC_MAX_AGE.
 alt_svc_h3 :: proc(value: string) -> (port, ma: int, clear, ok: bool) {
 	alternatives: [4]async.HTTP_Alt_Svc
 	count, is_clear, err := async.http_alt_svc_parse(value, alternatives[:])

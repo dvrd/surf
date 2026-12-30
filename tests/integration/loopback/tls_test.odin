@@ -11,16 +11,10 @@ import "core:thread"
 import "core:time"
 import "shared:async/tls"
 
-// The test TLS server checked against async's blocking client, an independent
-// TLS 1.3 implementation. The gates trust this server to speak correct TLS
-// while it writes records by hand, so its handshake, record layer, KeyUpdate
-// and close_notify are pinned here.
-
 CREDENTIALS :: "tests/support/credentials"
 PEER_TIMEOUT :: 5 * time.Second
 ECHO_BYTES :: 40_000
 
-// The server's identity is package state in loopback: one test at a time.
 identity_lock: sync.Mutex
 
 Script :: enum {
@@ -30,8 +24,6 @@ Script :: enum {
 	Close_Notify,
 }
 
-// One TLS connection served on its own thread. The test reads every field
-// after peer_stop has joined that thread.
 Peer :: struct {
 	mode:       loopback.Mode,
 	script:     Script,
@@ -74,7 +66,6 @@ peer_stop :: proc(peer: ^Peer) {
 		return
 	}
 
-	// accept(2) is not woken by a close from another thread on every platform.
 	if !sync.atomic_load(&peer.accepted) {
 		if wake, e := net.dial_tcp(net.Endpoint{address = net.IP4_Loopback, port = peer.port});
 		   e == nil {
@@ -132,8 +123,6 @@ peer_serve :: proc(peer: ^Peer) {
 			loopback.seal(conn, 21, notify[:])
 	}
 
-	// Read until the client closes, so nothing it sent is left unread and the
-	// close is a FIN, not a reset that could drop what the client has not read.
 	scratch: [1024]u8
 
 	for {
@@ -216,7 +205,6 @@ client_read :: proc(client: ^tls.Conn, dst: []u8) -> tls.Error {
 	return nil
 }
 
-// Starts a peer with the fixture identity and the client trusting its root.
 setup :: proc(
 	t: ^testing.T,
 	mode: loopback.Mode,
@@ -264,7 +252,6 @@ loopback_tls_negotiates_the_protocol_of_each_mode :: proc(t: ^testing.T) {
 		{.GoAway, {"h2", "http/1.1"}, "h2"},
 		{.HTTP1, {"h2", "http/1.1"}, "http/1.1"},
 		{.HTTP1_NoALPN, {"h2", "http/1.1"}, ""},
-		// A client that offers nothing gets no ALPN in any mode.
 		{.H2, nil, ""},
 	}
 
@@ -303,7 +290,6 @@ loopback_tls_negotiates_the_protocol_of_each_mode :: proc(t: ^testing.T) {
 	}
 }
 
-// A mode with a protocol refuses a client that offers ALPN without it.
 @(test)
 loopback_tls_refuses_an_offer_without_the_mode_protocol :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -331,8 +317,6 @@ loopback_tls_refuses_an_offer_without_the_mode_protocol :: proc(t: ^testing.T) {
 	testing.expect_value(t, peer.conn.reason, "alpn")
 }
 
-// The client verifies the chain: a client trusting another root refuses the
-// server's certificate, and the server never sees a Finished.
 @(test)
 loopback_tls_certificate_is_verified_against_the_root :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -367,7 +351,6 @@ loopback_tls_certificate_is_verified_against_the_root :: proc(t: ^testing.T) {
 	testing.expect_value(t, peer.conn.reason, "client finished")
 }
 
-// Data larger than one record crosses both ways, split into full records.
 @(test)
 loopback_tls_application_data_crosses_records :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -409,12 +392,9 @@ loopback_tls_application_data_crosses_records :: proc(t: ^testing.T) {
 	testing.expect(t, peer.served, "the server read and echoed every byte")
 	testing.expect(t, bytes.equal(peer.received[:], sent), "the server received what was sent")
 	testing.expect(t, bytes.equal(echoed, sent), "the client received the echo")
-	// 40000 bytes at 16383 a record.
 	testing.expect_value(t, peer.conn.app_records, 3)
 }
 
-// The server's KeyUpdate asks for one back. The client reads the data sealed
-// under the server's new key, and its own KeyUpdate precedes its reply.
 @(test)
 loopback_tls_key_update_rotates_both_directions :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -451,7 +431,6 @@ loopback_tls_key_update_rotates_both_directions :: proc(t: ^testing.T) {
 	testing.expect_value(t, peer.conn.manual_n, 1)
 }
 
-// A sealed close_notify alert ends the client's reads cleanly.
 @(test)
 loopback_tls_close_notify_ends_the_stream :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -490,8 +469,6 @@ loopback_tls_close_notify_ends_the_stream :: proc(t: ^testing.T) {
 	testing.expect(t, peer.served)
 }
 
-// A minted P-256 identity replaces the Ed25519 fixture: the server signs with
-// ECDSA and the client verifies against the minted root.
 @(test)
 loopback_tls_minted_p256_identity_verifies :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)

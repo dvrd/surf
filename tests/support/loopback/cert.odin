@@ -9,9 +9,6 @@ import "core:time"
 
 FILE_PERM :: os.Permissions{.Read_User, .Write_User}
 
-// Self-signed P-256 root, written as PEM and installed as the handshake
-// identity. The core server engine can sign this key; the Ed25519 fixture
-// cannot. Callers pass the names the client will check.
 mint_p256 :: proc(path, common_name: string, dns: []string, ips: [][]byte) -> bool {
 	if !ecdsa.private_key_generate(&peer_p256, .SECP256R1) {
 		return false

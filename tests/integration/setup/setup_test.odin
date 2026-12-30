@@ -21,8 +21,6 @@ setup_negative_timeout_rejected_before_io :: proc(t: ^testing.T) {
 	testing.expect_value(t, error.write_effect, .Not_Sent)
 }
 
-// The caller's allocator owns only the Response: a nil one fails once the head
-// is copied, with the allocation cause and the observed status kept.
 @(test)
 setup_nil_response_allocator_failure_is_typed :: proc(t: ^testing.T) {
 	peer := loopback.Server {

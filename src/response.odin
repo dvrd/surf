@@ -3,7 +3,6 @@ package surf
 import "core:mem"
 import "shared:async"
 
-// Copies the head into response, owned by allocator. The body starts empty.
 response_head_copy :: proc(
 	response: ^Response,
 	status: async.HTTP_Status,
@@ -40,7 +39,6 @@ response_trailers_copy :: proc(response: ^Response, trailers: []async.HTTP_Heade
 	return {}
 }
 
-// A deep copy of source owned by allocator.
 response_clone :: proc(source: ^Response, allocator: mem.Allocator) -> (Response, HTTP_Error) {
 	result: Response
 
@@ -89,7 +87,6 @@ header_fields_copy :: proc(
 
 	storage = make([]u8, size, allocator) or_return
 
-	// An allocator may return nothing without an error.
 	if len(storage) != size {
 		return nil, nil, .Out_Of_Memory
 	}

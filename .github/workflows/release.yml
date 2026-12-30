@@ -30,10 +30,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # A public repository blocks pull_request_target unless a policy
-          # allows it. Publishing runs on the push of a merge commit from
-          # this repository's develop branch. The test check is recorded on
-          # that pull request's head.
           subject=$(git log -1 --format=%s "$PUSH_SHA")
           if [[ ! "$subject" =~ ^Merge\ pull\ request\ #([0-9]+)\ from\ ([^/[:space:]]+)/develop$ ]]; then
             exit 0
@@ -78,22 +74,16 @@ jobs:
           footer='^BREAKING[ -]CHANGE:'
 
           git merge-base --is-ancestor "$MERGE_SHA" HEAD
-          # A merge that a published release already contains has nothing left
-          # to publish. A rerun of a failed run after a later merge released it
-          # would otherwise publish an older version and mark it Latest.
           containing=$(git tag --contains "$MERGE_SHA" | grep -E "$stable" || true)
           if [[ -n "$containing" ]]; then
             exit 0
           fi
           previous=$(git tag --merged "$MERGE_SHA" --sort=-version:refname | grep -E "$stable" | sed -n '1p' || true)
           range=${previous:+$previous..}$MERGE_SHA
-          # A rerun of an already published pull request has no work to do.
           if [[ -z "$(git rev-list -n 1 "$range")" ]]; then
             exit 0
           fi
 
-          # Test surf's job id is test. Publish only after that check succeeds.
-          # A failed, cancelled, or timed out run must not release.
           deadline=$((SECONDS + 50 * 60))
           while true; do
             match=$(gh api --paginate --slurp \
@@ -125,16 +115,11 @@ jobs:
             fi
           done
 
-          # Every commit since the last release counts, so a run that failed
-          # is finished by the next merge. The largest change wins.
           IFS=. read -r major minor patch <<< "${previous:-v0.0.0}"
           major=${major#v}
-          # The logs go into variables first: grep -q closes a pipe early, and
-          # with pipefail the SIGPIPE of git log would count as "no match".
           subjects=$(git log --format=%s "$range")
           bodies=$(git log --format=%b "$range")
           if grep -qE "$breaking" <<< "$subjects" || grep -qE "$footer" <<< "$bodies"; then
-            # Before v1.0.0 a breaking change raises the minor number.
             if [[ $major -eq 0 ]]; then
               minor=$((minor + 1)); patch=0
             else

@@ -1,9 +1,5 @@
 package tests
 
-// The HTTP/2 peer (tests/support/http2) as a child process. It runs from its
-// own directory, since it loads ../credentials relative to its working
-// directory, and prints one JSON event per line on stdout.
-
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -79,7 +75,6 @@ peer_build :: proc(t: ^testing.T) -> bool {
 	return peer_built
 }
 
-// mode is h2, http1, http1-noalpn or goaway.
 peer_start :: proc(t: ^testing.T, mode: string) -> ^Peer {
 	if !peer_build(t) {
 		return nil

@@ -1,7 +1,3 @@
-// Public Client HTTP/1 matrix. The peer is tests/support/client/peer.
-// TLS 1.3 is tests/support/loopback. Six cells: healthy, fragmented, and progress,
-// each on TCP and TLS.
-
 package main
 
 import "core:fmt"

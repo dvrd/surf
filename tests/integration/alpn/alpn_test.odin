@@ -10,7 +10,6 @@ import "core:time"
 import "shared:async"
 import "shared:surf"
 
-// Local stand-in so this suite does not share the upload suite's package.
 Upload_Producer :: struct {
 	bytes:         []u8,
 	reads, closes: int,
@@ -53,8 +52,6 @@ alpn_roots :: proc(t: ^testing.T, roots: ^async.Cert_Pool) -> bool {
 	return testing.expect(t, added)
 }
 
-// Over TLS the client offers h2 and http/1.1 and speaks whichever the server
-// selected.
 @(test)
 alpn_tls_speaks_the_protocol_the_server_selects :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 30 * time.Second)
@@ -88,8 +85,6 @@ alpn_tls_speaks_the_protocol_the_server_selects :: proc(t: ^testing.T) {
 	}
 }
 
-// Cleartext is HTTP/1.1 from the first byte: no h2c upgrade and no prior
-// knowledge preface.
 @(test)
 alpn_cleartext_is_http1 :: proc(t: ^testing.T) {
 	peer := loopback.Server {

@@ -1,15 +1,5 @@
 package surf
 
-// Websocket sessions on a Client: RFC 6455 over HTTP/1.1, for ws:// and wss://
-// URLs, run by async's websocket facade on the client's task. A session shares
-// the client's Config: TLS roots and credentials, the resolver and hosts file,
-// the address policy and allow_http for ws://.
-//
-// Every client_websocket_ call may come from any thread. It only queues the
-// operation and wakes the task. Each operation completes once, through its
-// callback, on the client's task and outside the client's lock, so a callback
-// may start the next operation. Client_Config.notify is woken as well.
-
 import "core:mem"
 import "core:net"
 import "core:strings"
@@ -19,7 +9,6 @@ import "core:unicode/utf8"
 import "shared:async"
 
 WEBSOCKET_DEFAULT_HANDSHAKE_TIMEOUT :: 10 * time.Second
-// A ping_interval that sends no Ping.
 WEBSOCKET_PING_OFF :: time.Duration(-1)
 
 #assert(WEBSOCKET_PING_OFF == async.WS_PING_OFF)
@@ -30,38 +19,20 @@ WebSocket_Handle :: struct {
 	generation: u64,
 }
 
-// Copied by client_websocket_open. The limits and timeouts are those of
-// async.WS_Session_Config, under its names. A zero limit or timeout selects async's
-// default (async.WS_DEFAULT_*); async refuses one above its maximum, and the
-// open then fails with .Invalid_Config.
 WebSocket_Options :: struct {
-	// Sent as Origin when not "".
 	origin:            string,
-	// Offered in preference order.
 	subprotocols:      []string,
-	// More request fields; none may repeat the handshake's own.
 	headers:           []Header,
-	// One whole message, one received frame, the bytes queued for writing and
-	// the fragments of one message. The queue must hold the largest message.
 	max_message_bytes:  int,
 	max_frame_bytes: int,
 	max_output_bytes:  int,
 	max_fragments:     int,
-	// DNS, the connect, the TLS handshake and the upgrade together. Zero is
-	// WEBSOCKET_DEFAULT_HANDSHAKE_TIMEOUT.
 	handshake_timeout: time.Duration,
-	// Without any received byte, Pongs included. A peer that answers the Pings
-	// sent every ping_interval keeps an idle session open.
 	idle_timeout:      time.Duration,
-	// One received frame from its first byte.
 	frame_timeout:     time.Duration,
-	// One fragmented message from its first fragment.
 	message_timeout:   time.Duration,
-	// One written frame without progress.
 	write_timeout:     time.Duration,
-	// The peer's Close after ours, and each step of the teardown.
 	close_timeout:     time.Duration,
-	// Zero is idle_timeout / 2; WEBSOCKET_PING_OFF sends none.
 	ping_interval:     time.Duration,
 }
 
@@ -74,31 +45,18 @@ WebSocket_Op_Kind :: enum {
 
 WebSocket_Error_Kind :: enum {
 	None,
-	// The options, or the TLS configuration, were refused.
 	Invalid_Config,
-	// The operation was cancelled, or the session released.
 	Cancelled,
-	// This side closed the session, or the client closed.
 	Closed,
-	// The peer sent its Close, or ended the connection.
 	Peer_Closed,
 	Timeout,
-	// The server answered the upgrade with something other than 101 (status).
 	Refused,
-	// The address policy refused every address; nothing was dialed.
 	Address_Rejected,
-	// The name is in no hosts file entry and DNS gave no address.
 	Resolve_Failed,
 	Dial_Failed,
-	// cause says why.
 	TLS_Failed,
-	// The peer broke the protocol: a bad handshake answer (cause), a bad
-	// frame, or text that is not UTF-8 (close.reason).
 	Protocol_Failed,
-	// A message or frame over the configured limits, in either direction.
 	Message_Oversized,
-	// A read whose message did not fit its buffer; the message is consumed and
-	// op.n holds its size.
 	Destination_Undersized,
 	IO_Failed,
 	Allocation_Failed,
@@ -106,37 +64,25 @@ WebSocket_Error_Kind :: enum {
 
 WebSocket_Error :: struct {
 	kind:   WebSocket_Error_Kind,
-	// What async reported: an async.WS_Upgrade_Error for a bad upgrade answer,
-	// a TLS error for a failed handshake, the socket's error otherwise.
 	cause:  async.Error,
-	// A refused or invalid upgrade: the answer's status.
 	status: async.HTTP_Status,
-	// How the session ended, once it did.
 	close:  async.WS_Close,
 }
 
-// What the task knows when an operation ends, in async's terms; kind, when
-// set, overrides the kind derived from them.
 WebSocket_Result :: struct {
 	kind:    WebSocket_Error_Kind,
 	error:   async.Error,
-	// ws_dial_failure, when the dial itself failed. status is ws_dial_status.
 	failure: async.Error,
 	status:  async.HTTP_Status,
 	close:   async.WS_Close,
 }
 
-// Caller-owned. Borrowed, with its buffer, from the call that starts it until
-// its callback runs; do not copy or reuse it before then.
 WebSocket_Op :: struct {
 	callback:  proc(op: ^WebSocket_Op),
 	user_data: rawptr,
 	kind:      WebSocket_Op_Kind,
-	// Read: the kind that arrived. Write: the kind sent.
 	message:   async.WS_Message_Kind,
-	// Read: the destination. Write: the payload.
 	buffer:    []u8,
-	// Read: the message's size, also when it did not fit. Write: bytes queued.
 	n:         int,
 	error:     WebSocket_Error,
 	_code:     u16,
@@ -159,7 +105,6 @@ WebSocket_Slot :: struct {
 	generation:     u64,
 	phase:          WebSocket_Phase,
 	released:       bool,
-	// The URL, the origin, the subprotocols and the header strings.
 	storage:        []u8,
 	url:            async.HTTP_URL,
 	origin:         string,
@@ -187,9 +132,6 @@ WebSocket_Slot :: struct {
 	protocol_n:     int,
 }
 
-// Starts a session for a ws:// or wss:// URL; op completes once the upgrade
-// finished. The handle stays valid until client_websocket_release, also after
-// the session ended.
 client_websocket_open :: proc(
 	c: ^Client,
 	url: string,
@@ -265,7 +207,6 @@ client_websocket_open :: proc(
 	return handle, {}
 }
 
-// Completes with one whole message copied into dst. One read at a time.
 client_websocket_read :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
@@ -291,8 +232,6 @@ client_websocket_read :: proc(
 	return {}
 }
 
-// Completes once the session copied src into its output queue, not when it
-// reached the peer. Writes go out in the order they were started.
 client_websocket_write :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
@@ -342,10 +281,6 @@ client_websocket_write :: proc(
 	return {}
 }
 
-// Queued writes go out first, then a Close with code, which must be one an
-// endpoint may send, and reason, at most 123 bytes of UTF-8 (copied). op
-// completes once the session ended; cleanly when both Close frames were
-// exchanged.
 client_websocket_close :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
@@ -383,8 +318,6 @@ client_websocket_close :: proc(
 	return {}
 }
 
-// Cancels a pending open, read or write; it completes with .Cancelled.
-// Cancelling the open ends the session. A close cannot be cancelled.
 client_websocket_cancel :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
@@ -418,9 +351,6 @@ client_websocket_cancel :: proc(
 	return {}
 }
 
-// Ends the session if it is still open, without a Close handshake, and frees
-// it. Pending operations complete with .Cancelled; the handle is invalid at
-// once.
 client_websocket_release :: proc(c: ^Client, h: WebSocket_Handle) -> Client_Error {
 	s, error := client_state(c)
 	if error.kind != .None {
@@ -441,8 +371,6 @@ client_websocket_release :: proc(c: ^Client, h: WebSocket_Handle) -> Client_Erro
 	return {}
 }
 
-// The subprotocol the server selected, copied into buffer: "" before the
-// upgrade or for none.
 client_websocket_subprotocol :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
@@ -470,8 +398,6 @@ client_websocket_subprotocol :: proc(
 	return string(buffer[:copy(buffer, slot.protocol[:slot.protocol_n])]), {}
 }
 
-// ---- opening ----
-
 websocket_options_valid :: proc(o: WebSocket_Options) -> bool {
 	message := o.max_message_bytes if o.max_message_bytes > 0 else async.WS_DEFAULT_MESSAGE_BYTES
 	queued := o.max_output_bytes if o.max_output_bytes > 0 else async.WS_DEFAULT_OUTPUT_BYTES
@@ -492,7 +418,6 @@ websocket_options_valid :: proc(o: WebSocket_Options) -> bool {
 	)
 }
 
-// Copies what the dial reads later into slot's own storage.
 websocket_fill :: proc(
 	s: ^Client_State,
 	slot: ^WebSocket_Slot,
@@ -595,10 +520,6 @@ websocket_fill :: proc(
 	return {}
 }
 
-// ---- the task ----
-
-// Steps every session; returns whether any made progress and how many are
-// still live.
 websockets_resume :: proc(s: ^Client_State) -> (yield: bool, live: int) {
 	for &slot in s.websockets {
 		if slot.phase == .Free {
@@ -621,8 +542,6 @@ websockets_resume :: proc(s: ^Client_State) -> (yield: bool, live: int) {
 	return
 }
 
-// From the client's on_cancel: ends every session at once. True once all
-// ended.
 websockets_cancel :: proc(s: ^Client_State) -> bool {
 	done := true
 
@@ -691,7 +610,6 @@ websocket_step :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 
 		if s.closing && !slot.close_sent {
 			slot.close_sent = true
-			// An open session on this task takes a valid Close.
 			sent := async.ws_session_close(&slot.ws, 1001, "")
 			assert(sent == nil)
 		}
@@ -773,8 +691,6 @@ websocket_dial :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	return true
 }
 
-// The caller's policy sees the URL's host, also when the hosts file gave the
-// address that is dialed.
 websocket_policy :: proc(_: string, addresses: []net.Endpoint, user: rawptr) -> bool {
 	slot := cast(^WebSocket_Slot)user
 	config := slot.s.config
@@ -823,8 +739,6 @@ websocket_upgrading :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	return true
 }
 
-// Ends a dial that has begun: its operations complete with failure and the
-// Stream is torn down (websocket_drain).
 websocket_dial_abort :: proc(s: ^Client_State, slot: ^WebSocket_Slot, failure: WebSocket_Result) {
 	async.ws_dial_destroy(&slot.dial)
 	async.stream_abort(&slot.stream)
@@ -852,7 +766,6 @@ websocket_open :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	return progressed
 }
 
-// Hands the session what the pending operations ask for.
 websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	progressed := false
 
@@ -928,10 +841,7 @@ websocket_pump :: proc(s: ^Client_State, slot: ^WebSocket_Slot) -> bool {
 	return progressed
 }
 
-// The session ended: every pending operation completes with how it ended. A
-// close completes cleanly after our Close or after the peer's answered it.
 websocket_finish :: proc(s: ^Client_State, slot: ^WebSocket_Slot) {
-	// Called only once the session has ended, on its own task.
 	closed, ended_session := async.ws_session_closed(&slot.ws)
 	assert(ended_session)
 	async.ws_session_destroy(&slot.ws)
@@ -951,7 +861,6 @@ websocket_finish :: proc(s: ^Client_State, slot: ^WebSocket_Slot) {
 	slot.phase = .Draining
 }
 
-// As async reports the end of a session (ws_message_next once it ended).
 websocket_end_error :: proc(close: async.WS_Close) -> async.Error {
 	if close.error != nil {
 		return close.error
@@ -977,10 +886,7 @@ websocket_end_error :: proc(close: async.WS_Close) -> async.Error {
 	return .Handle_Closed
 }
 
-// Waits for the Stream's teardown, then destroys it.
 websocket_drain :: proc(slot: ^WebSocket_Slot) -> bool {
-	// A drive error is terminal for the Stream: it is torn down and driven
-	// until it is quiescent.
 	if async.stream_drive(&slot.stream) != nil {
 		async.stream_abort(&slot.stream)
 	}
@@ -994,7 +900,6 @@ websocket_drain :: proc(slot: ^WebSocket_Slot) -> bool {
 	return async.stream_wait(&slot.stream, false, false, {}) != .Pending
 }
 
-// Ends a session that never reached its Stream.
 websocket_end :: proc(s: ^Client_State, slot: ^WebSocket_Slot, failure: WebSocket_Result) {
 	websocket_fail_ops(s, slot, failure, failure)
 	slot.phase = .Ended
@@ -1029,7 +934,6 @@ websocket_fail_ops :: proc(
 	slot.queued = 0
 }
 
-// Queues op's callback; websocket_callbacks runs it once mu is released.
 websocket_complete :: proc(s: ^Client_State, op: ^WebSocket_Op, result: WebSocket_Result) {
 	if op == nil {
 		return
@@ -1069,8 +973,6 @@ websocket_callbacks :: proc(s: ^Client_State) {
 	}
 }
 
-// Releases what a live session still holds, from the client's on_done or its
-// destroy.
 websocket_teardown :: proc(slot: ^WebSocket_Slot) {
 	switch slot.phase {
 	case .Free, .Queued, .Ended:
@@ -1098,8 +1000,6 @@ websocket_free :: proc(s: ^Client_State, slot: ^WebSocket_Slot) {
 	slot.generation = generation
 }
 
-// ---- handles and operations ----
-
 websocket_slot :: proc(s: ^Client_State, h: WebSocket_Handle) -> ^WebSocket_Slot {
 	if h.owner_id != s.id || int(h.slot) >= len(s.websockets) {
 		return nil
@@ -1113,7 +1013,6 @@ websocket_slot :: proc(s: ^Client_State, h: WebSocket_Handle) -> ^WebSocket_Slot
 	return slot
 }
 
-// Locks the client for an operation on h. Ended sessions report .Closed.
 websocket_lock :: proc(
 	c: ^Client,
 	h: WebSocket_Handle,
@@ -1169,8 +1068,6 @@ websocket_op_start :: proc(op: ^WebSocket_Op, kind: WebSocket_Op_Kind) {
 		_pending  = true,
 	}
 }
-
-// ---- errors ----
 
 websocket_error :: proc(result: WebSocket_Result) -> WebSocket_Error {
 	detail := result.failure if result.failure != nil else result.error

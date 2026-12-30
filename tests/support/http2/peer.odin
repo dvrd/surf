@@ -1,6 +1,3 @@
-// Loopback peer for the surf HTTP client. TLS 1.3 is tests/support/loopback: the leaf
-// at ../credentials is Ed25519, and the core server engine only signs
-// P-256 and RSA. HTTP/2 sessions are libnghttp2, in this process only.
 package main
 
 import loopback "../loopback"
@@ -394,7 +391,6 @@ serve_goaway :: proc(conn: ^loopback.Conn) {
 		}
 		n += got
 	}
-	// Empty SETTINGS, SETTINGS ACK, GOAWAY with a zero last-stream and error.
 	frames := [?]u8 {
 		0,
 		0,

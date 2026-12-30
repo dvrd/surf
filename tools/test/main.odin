@@ -246,7 +246,6 @@ stop_if_signaled :: proc() {
 	}
 }
 
-// os.exit skips defers, so every exit goes through here while the temp tree exists.
 finish :: proc(code: int) -> ! {
 	if child_pid > 0 {
 		signal_child(.SIGTERM)

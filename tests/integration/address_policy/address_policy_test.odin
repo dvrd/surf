@@ -116,7 +116,6 @@ Address_Hops :: struct {
 	second: loopback.Server,
 }
 
-// first answers every request with a redirect to location; second answers 200.
 address_hops_start :: proc(t: ^testing.T, hops: ^Address_Hops, location: string) -> bool {
 	hops.second.answer = {
 		wire = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
@@ -149,7 +148,6 @@ address_hops_stop :: proc(hops: ^Address_Hops) {
 	delete(hops.first.answer.wire)
 }
 
-// Refuses an IP-literal host; a name is allowed whatever it resolves to.
 address_reject_literal :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> bool {
 	address_note(cast(^Address_Witness)user, host, addresses)
 
@@ -189,8 +187,6 @@ address_policy_rejects_ip_redirect_before_the_hop :: proc(t: ^testing.T) {
 	testing.expect_value(t, loopback.server_accepts(&hops.second), 0)
 }
 
-// A named hop is not checked when the redirect is read, only once it resolved:
-// one check per hop, and the hop is followed.
 @(test)
 address_policy_defers_a_named_redirect_until_resolution :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 8 * time.Second)

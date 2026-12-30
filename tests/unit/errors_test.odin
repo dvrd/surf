@@ -13,7 +13,6 @@ error_cause_is_the_part_async_reported :: proc(t: ^testing.T) {
 	testing.expect(t, error_cause({cause = Request_Error.Redirect_Limit}) == nil)
 	testing.expect(t, error_cause({cause = io.Error.Unexpected_EOF}) == nil)
 
-	// No failure in any member is no failure in the union.
 	none: async.Error
 	testing.expect(t, HTTP_Error{cause = none}.cause == nil)
 	source: io.Error

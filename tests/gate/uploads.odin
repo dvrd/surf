@@ -1,7 +1,3 @@
-// Owned HTTP/1 peer for the upload matrix. TLS 1.3 is tests/support/loopback.
-// Bodies are hashed as they arrive. A stall records the declared length
-// and then stops reading.
-
 package main
 
 import "../support/loopback"

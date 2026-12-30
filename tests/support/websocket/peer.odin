@@ -1,6 +1,3 @@
-// Loopback TLS peer for the surf async WebSocket client. RFC 6455 over TLS 1.3.
-// The leaf is Ed25519, so the handshake is tests/support/loopback rather than the core
-// server engine. This peer does not negotiate HTTP/2 or QUIC.
 package main
 
 import loopback "../loopback"
@@ -35,7 +32,6 @@ main :: proc() {
 	fmt.println(endpoint.port)
 	os.flush(os.stdout)
 
-	// Echo by endpoint, wrong host, echo by name, platform roots.
 	for i in 0 ..< 4 {
 		fd, _, accept_error := net.accept_tcp(listener)
 		if accept_error != nil {

@@ -5,27 +5,22 @@ import "core:strings"
 import "core:time"
 import "shared:async"
 
-// One origin's async.Client. Origins with the same scheme, host and port share
-// connections; a closing origin is never reused.
 Origin :: struct {
 	client:    async.Client,
 	s:         ^Client_State,
 	host_buf:  [256]u8,
-	// The host in lowercase, as SNI is sent.
 	sni_buf:   [256]u8,
 	host:      string,
 	dial_host: string,
 	port:      int,
 	secure:    bool,
 	decode:    bit_set[async.Coding],
-	// Exchanges on this origin.
 	active:    int,
 	idle_at:   async.Deadline,
 	closing:   bool,
 	done:      bool,
 }
 
-// waiting: every origin slot is taken; the request stays queued.
 origin_get :: proc(
 	s: ^Client_State,
 	u: async.HTTP_URL,
@@ -108,8 +103,6 @@ origin_get :: proc(
 }
 
 origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
-	// surf applies Config.max_body_size itself, once the head and its status are
-	// known.
 	limit := i64(async.HTTP_MAX_BODY_SIZE)
 	servers := client_name_servers(s)
 
@@ -118,9 +111,6 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 		setup = effective_timeout(s.config)
 	}
 
-	// Config.timeout already bounds the exchange. async's zero would add a 30s
-	// silence cap, and a zero queue would cap waiters at 1024 under the slot
-	// count.
 	body_idle := async.CLIENT_BODY_IDLE_OFF
 	if s.config.body_idle_timeout > 0 {
 		body_idle = s.config.body_idle_timeout
@@ -134,8 +124,6 @@ origin_config :: proc(s: ^Client_State, o: ^Origin) -> async.Client_Config {
 		max_queued = s.capacities.requests,
 		body_idle_timeout = body_idle,
 		max_connection_duration = s.config.max_connection_duration,
-		// An exchange destroyed before its body is read closes the connection.
-		// Zero would drain a buffered body and reuse it.
 		http1 = {
 			max_response_body_bytes = limit,
 			decode = o.decode,
@@ -182,8 +170,6 @@ client_name_servers :: proc(s: ^Client_State) -> []net.Endpoint {
 	return servers
 }
 
-// The address the hosts file gives a host name, IPv4 first, as a dial orders
-// a DNS answer.
 client_hosts_address :: proc(s: ^Client_State, host: string, port: int) -> (net.Address, bool) {
 	if !s.resolver_ready || !host_needs_dns(host) {
 		return nil, false
@@ -208,9 +194,6 @@ client_hosts_address :: proc(s: ^Client_State, host: string, port: int) -> (net.
 	return chosen.address, true
 }
 
-// An address literal needs no lookup. Nor does "localhost" or a name under it:
-// async's dial answers those with 127.0.0.1 and ::1 and races both (RFC 6761
-// section 6.3), so the hosts file is not read for them.
 host_needs_dns :: proc(host: string) -> bool {
 	if net.parse_address(host) != nil {
 		return false
@@ -275,8 +258,6 @@ client_h3_pool :: proc(s: ^Client_State) -> ^async.H3_Pool {
 	return pool
 }
 
-// The caller's policy sees the URL's host, also when the hosts file gave the
-// address that is dialed.
 origin_policy :: proc(host: string, addresses: []net.Endpoint, user: rawptr) -> bool {
 	o := cast(^Origin)user
 	config := o.s.config
@@ -293,12 +274,10 @@ origin_close :: proc(s: ^Client_State, o: ^Origin) {
 	}
 
 	o.closing = true
-	// It refuses only an uninitialized client or a call from another task.
 	shut := async.client_shutdown(&o.client, async.deadline_after(s.runtime, CLIENT_CLOSE_TIMEOUT))
 	assert(shut == nil)
 }
 
-// Resumes every origin's client, closes idle ones and frees closed ones.
 origins_resume :: proc(s: ^Client_State, active: int) -> (yield: bool) {
 	for i := 0; i < len(s.origins); {
 		o := s.origins[i]
@@ -323,7 +302,6 @@ origins_resume :: proc(s: ^Client_State, active: int) -> (yield: bool) {
 			async.client_destroy(&o.client)
 			origin_free(s, o)
 			ordered_remove(&s.origins, i)
-			// A request may be waiting for this origin slot.
 			yield = true
 			continue
 		}
@@ -346,7 +324,6 @@ origin_sni :: proc(o: ^Origin) -> string {
 	return sni_lower(o.sni_buf[:], o.host)
 }
 
-// The host in ASCII lowercase, as SNI is sent. buffer holds at least len(host).
 sni_lower :: proc(buffer: []u8, host: string) -> string {
 	for i in 0 ..< len(host) {
 		c := host[i]

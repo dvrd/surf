@@ -66,9 +66,6 @@ budget_fetch :: proc(
 	)
 }
 
-// A held response keeps its whole backing charged; a sibling request that no
-// longer fits fails after its head, and the bytes come back once the body chunk
-// is destroyed.
 @(test)
 managed_results_charge_full_backing_transfer_without_duplication_and_recover :: proc(
 	t: ^testing.T,
@@ -120,7 +117,6 @@ managed_results_charge_full_backing_transfer_without_duplication_and_recover :: 
 	async.budget_release_scope(&a)
 	surf.response_destroy(&response)
 	testing.expect_value(t, string(chunk.data), body)
-	// The chunk's Binding also holds what it charged ahead: its spare.
 	held, held_error := async.budget_retain_allocator(chunk.allocator)
 	assert(held_error == nil)
 	spare := async.budget_stats(held).spare_bytes
@@ -315,7 +311,6 @@ budget_free_owner :: proc(
 	if mode == .Free && state.response != nil {
 		owner := state.response
 		state.response = nil
-		// Must observe an already cleared owner.
 		surf.response_destroy(owner)
 		free(owner, state.backing)
 		state.freed = true
@@ -358,7 +353,6 @@ managed_response_destructor_detaches_before_callback_can_free_response_frame :: 
 	owner := new(surf.Response, allocator)
 	owner^ = value
 	backend.response = owner
-	// The first backing callback frees this actual heap frame.
 	surf.response_destroy(owner)
 	testing.expect(t, backend.freed)
 	testing.expect_value(t, budget_usage(root).used.bytes, u64(0))

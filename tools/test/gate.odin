@@ -8,8 +8,6 @@ import "core:strings"
 import "core:sys/posix"
 import "core:time"
 
-// Acceptance gates. task gate stages shared:surf, then runs tests/gate with
-// the compiler, that collection, and a report file filled in.
 GATE_NAMES :: [?]string {
 	"budgets",
 	"cancel",
@@ -25,7 +23,6 @@ GATE_NAMES :: [?]string {
 	"uploads",
 }
 
-// Lines of a failed gate's log shown under its result.
 FAILURE_TAIL :: 40
 
 BOLD :: "1"
@@ -200,8 +197,6 @@ verdict :: proc(passed: bool) -> string {
 	return paint(RED, "FAIL", true)
 }
 
-// Color only reaches a terminal. NO_COLOR turns it off, and a pipe or a CI log
-// gets plain text.
 use_color :: proc() -> bool {
 	if value, found := os.lookup_env("NO_COLOR", context.allocator); found && value != "" {
 		return false
@@ -244,8 +239,6 @@ selected_gates :: proc() -> [dynamic]string {
 	return names
 }
 
-// A report is one JSON object with "passed" and counts such as cells, tests,
-// or checks. A count is a number or a list. It becomes the result line detail.
 read_report :: proc(path: string) -> (passed: bool, detail: string) {
 	if !os.exists(path) {
 		return

@@ -5,7 +5,6 @@ import "core:net"
 import "core:strings"
 import "shared:async"
 
-// The URL the response at status redirects current to, allocated with allocator.
 redirect_next :: proc(
 	status: async.HTTP_Status,
 	headers: []async.HTTP_Header,
@@ -62,8 +61,6 @@ redirect_next :: proc(
 		return "", {cause = Request_Error.Unsafe_Redirect}
 	}
 
-	// A name is checked after the next hop resolves. An IP literal is already
-	// the address that would be dialed, so refuse it before following the hop.
 	if config.address_policy != nil {
 		if literal := net.parse_address(new_parsed.host); literal != nil {
 			endpoint := net.Endpoint {
@@ -90,7 +87,6 @@ redirect_origin_safe :: proc(request: async.HTTP_Request, previous, next: async.
 		return true
 	}
 
-	// Only a GET with public media headers may cross origins automatically.
 	if request.method != .GET {
 		return false
 	}
@@ -112,9 +108,6 @@ redirect_origin_safe :: proc(request: async.HTTP_Request, previous, next: async.
 	return true
 }
 
-
-// Resolve absolute, network-path, root-relative, query-only and relative paths.
-// Dot segments are removed without decoding percent escapes (RFC3986 section5).
 redirect_url :: proc(
 	base: async.HTTP_URL,
 	location: string,
@@ -127,8 +120,6 @@ redirect_url :: proc(
 		return "", {cause = Request_Error.Invalid_Redirect}
 	}
 
-	// A fragment is not sent on the next request (RFC 9110). The URL parser
-	// rejects '#', so drop it before resolving.
 	reference := location
 	if hash := strings.index_byte(reference, '#'); hash >= 0 {
 		reference = reference[:hash]
@@ -175,7 +166,6 @@ redirect_url :: proc(
 	n := redirect_path_normalize(normalized[:], parsed.target)
 	prefix_size := len(storage) - len(parsed.target)
 	copy(storage[prefix_size:], normalized[:n])
-	// Return an allocation of exact length so deletion always frees the base.
 	if n == len(parsed.target) {
 		return cast(string)storage, {}
 	}
@@ -223,7 +213,6 @@ redirect_parts :: proc(base: async.HTTP_URL, location: string, parts: ^[5]string
 		parts[0], parts[1], parts[2], parts[3], parts[4], count =
 			base.scheme, "://", base.authority, target, location, 5
 	} else {
-		// RFC3986 relative path merging; normalize dot segments below.
 		target := base.target
 
 		if i := strings.index_byte(target, '?'); i >= 0 {

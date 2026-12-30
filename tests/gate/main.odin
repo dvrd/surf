@@ -3,8 +3,6 @@ package main
 import "core:fmt"
 import "core:os"
 
-// One acceptance binary. The first argument is the gate name. The flags after
-// it are the ones that gate already understood.
 gate_label: string
 
 main :: proc() {

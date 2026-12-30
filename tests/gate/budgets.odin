@@ -1,7 +1,3 @@
-// Owned HTTP/1 peer for the budget fixture. TLS 1.3 is tests/support/loopback.
-// tls-deny refuses the response under the request scope after a completed
-// handshake, so every handshake the peer sees must succeed.
-
 package main
 
 import "../support/loopback"
@@ -174,8 +170,6 @@ budgets_handle :: proc(peer: ^budgets_Peer, fd: net.TCP_Socket) {
 	conn := loopback.Conn {
 		fd = fd,
 	}
-	// Wipe when handle returns. A defer inside the TLS branch runs when that
-	// branch ends, which is before the request is read.
 	defer loopback.conn_wipe(&conn)
 	if peer.encrypted {
 		if !loopback.handshake(&conn, .HTTP1) {
@@ -214,7 +208,6 @@ budgets_handle :: proc(peer: ^budgets_Peer, fd: net.TCP_Socket) {
 		budgets_note(peer, "bound")
 		return
 	}
-	// The accept thread shares the process temp allocator. Keep this header on the stack.
 	header: [128]u8
 	text := fmt.bprintf(header[:], "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n", peer.size)
 	if !write_all(fd, &conn, peer.encrypted, text) {

@@ -9,9 +9,6 @@ import "core:thread"
 import "core:time"
 import "shared:surf"
 
-// 127.0.0.2 is not assigned here. A later answer uses a non-local address so a
-// second lookup cannot reach the listener that accepted the first answer.
-
 Dial_DNS :: struct {
 	socket:       net.UDP_Socket,
 	mu:           sync.Mutex,
@@ -598,8 +595,6 @@ http3_refuses_the_resolved_endpoint_before_a_datagram :: proc(t: ^testing.T) {
 	testing.expect_value(t, a_queries, 1)
 }
 
-// An HTTPS origin whose name resolves to the listener: the address the policy
-// saw is the one connected to. The listener closes without TLS.
 @(test)
 tcp_dials_the_endpoint_the_policy_checked :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 12 * time.Second)

@@ -41,8 +41,6 @@ stage :: proc(library: string) -> Staged {
 		finish(1)
 	}
 	force_symlink(join(repository, "src"), join(shared, library))
-	// Unit tests copied into src #load ../tests/... . The compiler resolves that
-	// path from the shared/<library> symlink, so ../tests is shared/tests.
 	force_symlink(join(repository, "tests"), join(shared, "tests"))
 
 	escapes := escaping_imports(join(repository, "src"), join(repository, "src"))
@@ -502,8 +500,6 @@ copy_odin_files :: proc(directory, target: string) {
 }
 
 copy_tree :: proc(source, target: string) {
-	// Collection entries are symlinks. The walker reports the real path, so a
-	// relative slice against the link path matches nothing and the copy is empty.
 	source := physical_path(source)
 	if err := os.make_directory_all(target); err != nil {
 		say_err("%s: %v\n", target, err)
@@ -651,7 +647,6 @@ ensure_parent :: proc(path: string) {
 		return
 	}
 
-	// make_directory_all reports Exist when the directory is already there.
 	if os.is_directory(parent) {
 		return
 	}

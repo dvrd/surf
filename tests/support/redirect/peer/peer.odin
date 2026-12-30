@@ -1,6 +1,3 @@
-// Owned literal HTTP/1 peer for the redirect matrix. Optional TLS 1.3,
-// a second listener, and a loopback DNS fixture. One request per accepted
-// connection, plus the TLS cutoff warmup on that same connection.
 package main
 
 import loopback "../../loopback"
@@ -292,8 +289,6 @@ abandon :: proc(fd: net.TCP_Socket) {
 }
 
 serve :: proc(job: ^Job) {
-	// Defer arguments are read when the defer runs. Copy the descriptor first
-	// so freeing the job cannot close a different socket.
 	fd := job.fd
 	defer handler_finish()
 	defer free(job)
@@ -356,8 +351,6 @@ serve :: proc(job: ^Job) {
 	target := redirect_target(target_buf[:], order, string(req.target[:req.target_n]))
 	final := strings.has_prefix(string(req.route[:req.route_n]), "/final")
 	if mode == "cutoff" {
-		// Three hops outlast the client's 800 ms cutoff, and the first one
-		// leaves 500 ms for a slow machine to set up and receive it.
 		time.sleep(300 * time.Millisecond)
 		final = order >= 3
 		target = fmt.bprintf(target_buf[:], "/hop/%d", order)
@@ -536,8 +529,6 @@ response_wire :: proc(
 			payload,
 		)
 	}
-	// A HEAD redirect is complete at its head, and a client may reuse the
-	// connection for the next hop. This peer answers one request per connection.
 	return fmt.bprintf(
 		buf,
 		"HTTP/1.1 %d Redirect\r\nLocation: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",

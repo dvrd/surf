@@ -8,7 +8,6 @@ import "core:thread"
 import "core:time"
 import "shared:async"
 
-// How a request is submitted, beyond the request itself.
 Submit_Options :: struct {
 	upload:        Upload_Kind,
 	upload_length: i64,
@@ -18,10 +17,6 @@ Submit_Options :: struct {
 	waiter:        ^sync.Sema,
 }
 
-// Queues request. It is copied: nothing of it is borrowed after the call. A
-// zero deadline is Config.timeout from now; it bounds every redirect hop.
-// The deadline is on the monotonic clock (time.tick_now).
-// Poll for the Completion, take the Response, then release the handle.
 client_submit :: proc(
 	c: ^Client,
 	request: Request,
@@ -33,7 +28,6 @@ client_submit :: proc(
 	return submit(c, request, deadline, {})
 }
 
-// The next completed request, oldest first.
 client_poll :: proc(c: ^Client) -> (Completion, bool) {
 	s, error := client_state(c)
 	if error.kind != .None {
@@ -56,8 +50,6 @@ client_poll :: proc(c: ^Client) -> (Completion, bool) {
 	return {}, false
 }
 
-// Moves the completed request's Response into destination. .Request_Error
-// carries the request's HTTP_Error. The handle stays valid until release.
 client_take :: proc(c: ^Client, handle: Request_Handle, destination: ^Response) -> Client_Error {
 	s, slot, error := slot_lock(c, handle)
 	if error.kind != .None {
@@ -88,7 +80,6 @@ client_take :: proc(c: ^Client, handle: Request_Handle, destination: ^Response) 
 	return {}
 }
 
-// Frees the request. One still in flight is cancelled and freed when it ends.
 client_release :: proc(c: ^Client, handle: Request_Handle) -> Client_Error {
 	s, slot, error := slot_lock(c, handle)
 	if error.kind != .None {
@@ -113,7 +104,6 @@ client_release :: proc(c: ^Client, handle: Request_Handle) -> Client_Error {
 	return {}
 }
 
-// The request fails with phase .Cancellation unless it already completed.
 client_cancel :: proc(c: ^Client, handle: Request_Handle) -> Client_Error {
 	s, slot, error := slot_lock(c, handle)
 	if error.kind != .None {
@@ -140,9 +130,6 @@ client_request_stage :: proc(c: ^Client, handle: Request_Handle) -> (Request_Sta
 	return slot.stage, {}
 }
 
-// Sends request and waits for its response on the calling thread. The
-// Response is owned by allocator. Config.scope and allocator_scope charge that
-// Response; responses taken with client_take are not charged.
 client_execute :: proc(
 	c: ^Client,
 	request: Request,
@@ -154,8 +141,6 @@ client_execute :: proc(
 	return client_execute_upload(c, request, nil, allocator)
 }
 
-// As client_execute, with a request body read from upload on the calling
-// thread, exactly upload.content_length bytes.
 client_execute_upload :: proc(
 	c: ^Client,
 	request: Request,
@@ -170,15 +155,11 @@ client_execute_upload :: proc(
 		return {}, http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 	}
 
-	// A task stays on its worker: one blocked here may be the one the client's
-	// task needs, and then neither the answer nor the deadline would come.
 	if async.is_worker_thread(s.runtime) {
 		return {}, http_failure(async.HTTP_Error.Invalid_Config, .Configuration, .Not_Sent)
 	}
 
 	wait: sync.Sema
-	// client_release clears the slot, and with it this pointer, before wait
-	// goes out of scope.
 	options := Submit_Options {
 		waiter = (^sync.Sema)(rawptr(&wait)),
 	}
@@ -220,7 +201,6 @@ client_execute_upload :: proc(
 		return {}, client_error_http(taken)
 	}
 
-	// Config.scope charges the Response the caller keeps, as execute does.
 	ctx, call_allocator, admission := budget_begin(
 		s.config.scope,
 		s.config.allocator_scope,
@@ -248,8 +228,6 @@ client_execute_upload :: proc(
 	return result, failure
 }
 
-// Reads the caller's source on the calling thread and queues it chunk by
-// chunk, waiting while the queue is full.
 upload_push_source :: proc(
 	c: ^Client,
 	s: ^Client_State,
@@ -303,17 +281,11 @@ upload_push_source :: proc(
 	upload_finish_owned(c, handle, nil)
 }
 
-// client_execute_upload holds the handle until its request is done, so ending
-// the upload cannot be refused.
 upload_finish_owned :: proc(c: ^Client, handle: Request_Handle, source_error: io.Error) {
 	finished := client_upload_finish(c, handle, source_error)
 	assert(finished.kind == .None)
 }
 
-// One request on a runtime that lives for this call, on the calling thread.
-// HTTPS authentication always derives server_name from the URL. Roots borrow
-// the caller's Cert_Pool. Called from a runtime worker it runs on a helper
-// thread instead, since a worker cannot host a second runtime.
 execute :: proc(
 	request: Request,
 	config: Config,
@@ -325,7 +297,6 @@ execute :: proc(
 	return execute_with_upload(request, config, nil, allocator)
 }
 
-// Requires config.max_redirects == 0: a streamed body cannot be sent again.
 execute_upload :: proc(
 	request: Request,
 	source: Upload_Source,
@@ -463,7 +434,6 @@ execute_run :: proc(
 		{http = config, capacities = capacities},
 		runtime.heap_allocator(),
 	); error.kind != .None {
-		// A runtime that never started is destroyed in place.
 		unused := async.destroy(&r)
 		assert(unused == nil)
 
@@ -489,8 +459,6 @@ execute_run :: proc(
 		taken := client_take(&c, handle, &response)
 
 		if taken.kind == .Pending {
-			// Only a runtime that stopped early leaves the request unfinished,
-			// and nothing says how much of it reached the server.
 			assert(ran != nil)
 			failure = http_failure(async.error_from_runtime(ran), .Configuration)
 		} else if taken.kind != .None {
@@ -504,9 +472,6 @@ execute_run :: proc(
 	destroyed := client_destroy(&c)
 	torn := async.destroy(&r)
 
-	// A runtime that ran to its end leaves the client's task finished and can
-	// always be destroyed. One that stopped early has failed the request
-	// above, and what it still holds stays allocated.
 	assert(ran != nil || destroyed.kind == .None && torn == nil)
 
 	return
@@ -587,7 +552,6 @@ submit :: proc(
 	}
 
 	slot.phase = .Pending
-	// Reserved for one entry per slot by client_init, so this never allocates.
 	assert(len(s.pending) < cap(s.pending))
 	append(&s.pending, u32(slot_index(s, slot)))
 	handle := slot_handle(s, slot)
@@ -597,14 +561,12 @@ submit :: proc(
 	return handle, {}
 }
 
-// Checks what can be checked before anything is queued.
 request_validate :: proc(config: Config, request: Request, options: Submit_Options) -> HTTP_Error {
 	refuse :: proc(kind: async.HTTP_Error) -> HTTP_Error {
 		return http_failure(kind, .Configuration, .Not_Sent)
 	}
 
 	u, parse := async.http_url_parse(request.url)
-	// http_url_parse accepts a WebSocket URL. It is not an HTTP request.
 	if parse != nil || async.http_url_is_websocket(u) {
 		return refuse(.Invalid_URL)
 	}
@@ -627,8 +589,6 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 		return refuse(.Invalid_Trailer)
 	}
 
-	// A plain CONNECT opens a tunnel, which surf does not, and Unknown has no
-	// token to send.
 	if request.method == .CONNECT || request.method == .Unknown {
 		return refuse(.Invalid_Method)
 	}
@@ -651,8 +611,6 @@ request_validate :: proc(config: Config, request: Request, options: Submit_Optio
 	return {}
 }
 
-// Storage built before s.mu is taken. submit frees it when the client is
-// closed or no slot is free.
 Slot_Prepared :: struct {
 	storage: []u8,
 	headers: []async.HTTP_Header,
@@ -719,8 +677,6 @@ slot_prepare :: proc(
 		}
 	}
 
-	// Both queues get their full capacity here, so queueing a chunk later
-	// never allocates and cannot fail part way through a body.
 	if options.upload == .Queue {
 		prepared.queue.allocator = s.allocator
 		if reserve(&prepared.queue, s.capacities.upload_chunks) != nil {
@@ -749,7 +705,6 @@ slot_prepared_free :: proc(s: ^Client_State, prepared: ^Slot_Prepared) {
 	prepared^ = {}
 }
 
-// Attaches prepared memory. Nothing here allocates.
 slot_attach :: proc(
 	s: ^Client_State,
 	slot: ^Slot,
@@ -791,7 +746,6 @@ slot_handle :: proc(s: ^Client_State, slot: ^Slot) -> Request_Handle {
 	return {owner_id = s.id, slot = u32(slot_index(s, slot)), generation = slot.generation}
 }
 
-// Locks the client and finds the handle's slot. Unlocked again on error.
 slot_lock :: proc(c: ^Client, handle: Request_Handle) -> (^Client_State, ^Slot, Client_Error) {
 	s, error := client_state(c)
 	if error.kind != .None {

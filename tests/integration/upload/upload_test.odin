@@ -203,9 +203,6 @@ upload_leaves_excess_source_bytes_unread_and_never_probes_eof :: proc(t: ^testin
 	testing.expect_value(t, loopback.server_requests(&peer.server), 2)
 }
 
-// A source that ends early, fails, or reports a count outside its buffer fails
-// the write: the request never carries more or fewer bytes than its length.
-// Nothing of it may count as answered, and the source is never closed.
 @(test)
 upload_short_invalid_and_failed_sources_fail_the_write :: proc(t: ^testing.T) {
 	for sample in ([]struct {
@@ -242,7 +239,6 @@ upload_short_invalid_and_failed_sources_fail_the_write :: proc(t: ^testing.T) {
 		source_io, is_source := error.cause.(io.Error)
 		testing.expectf(t, is_source, "%v: cause %v", sample, error.cause)
 		testing.expectf(t, error.phase == .Write, "%v: phase %v", sample, error.phase)
-		// .None in a sample: any source error will do.
 		if sample.source_io == .None {
 			testing.expectf(
 				t,
@@ -266,7 +262,6 @@ upload_short_invalid_and_failed_sources_fail_the_write :: proc(t: ^testing.T) {
 		testing.expect_value(t, producer.closes, 0)
 		testing.expect_value(t, loopback.server_requests(&peer.server), 0)
 
-		// Not_Sent is a promise that no byte of the request reached the peer.
 		if error.write_effect == .Not_Sent {
 			testing.expect_value(t, loopback.server_received(&peer.server), 0)
 		}
@@ -332,8 +327,6 @@ upload_validation_and_redirect_rejection_happen_before_io :: proc(t: ^testing.T)
 	testing.expect_value(t, loopback.server_accepts(&peer.server), 0)
 }
 
-// A blocking source read cannot be preempted: the deadline is noticed once it
-// returns, and the request fails as a deadline after its head went out.
 @(test)
 upload_deadline_waits_for_a_cooperative_source :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)
@@ -460,7 +453,6 @@ upload_expired_deadline_is_not_sent :: proc(t: ^testing.T) {
 	}
 	defer surf.client_release(&u.client, handle)
 
-	// The client may fail the expired request before the chunk arrives.
 	chunk, copied := async.owned_copy_bounded([]u8{'a'}, 1)
 	assert(copied == nil)
 	status, pushed := surf.client_upload_submit(&u.client, handle, &chunk)
@@ -484,8 +476,6 @@ upload_expired_deadline_is_not_sent :: proc(t: ^testing.T) {
 	testing.expect_value(t, loopback.server_received(&peer.server), 0)
 }
 
-// The request's deadline also bounds the wait for upload chunks the caller has
-// not pushed yet.
 @(test)
 upload_deadline_bounds_the_wait_for_chunks :: proc(t: ^testing.T) {
 	testing.set_fail_timeout(t, 10 * time.Second)

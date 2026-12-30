@@ -1,6 +1,6 @@
 # Agent notes
 
-Surf is an Odin HTTP client. Match the code around the line you are editing. Use tabs. Put one statement on a line. Write a comment only for a constraint the next line does not show.
+Surf is an Odin HTTP client. Match the code around the line you are editing. Use tabs. Put one statement on a line. Write no comments, of any kind, in the code, the build files or the workflows: names, structure and assertions explain the code, and a commit message carries the why.
 
 ## Blank lines
 
